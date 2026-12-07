@@ -74,23 +74,60 @@ so an update needs a new `version` in `.claude-plugin/plugin.json` and `marketpl
 
 For development, add your clone instead: `claude plugin marketplace add /path/to/sap-commerce`.
 
-### GitHub Copilot and other agents
+### GitHub Copilot (VS Code agent mode, Copilot CLI)
 
-Each folder under `skills/` is a self-contained Agent Skill (`SKILL.md` plus its scripts, no
-Claude-specific paths). Clone the repo, then:
+Copilot has no plugin marketplace for this; you install the skill folder itself. Each folder
+under `skills/` is a self-contained Agent Skill (`SKILL.md` plus its scripts, no
+Claude-specific paths), so the same folder works in Copilot.
+
+**1. Install.** Clone the repo (anywhere; while it is private, `gh auth login` first), then run
+the install script:
 
 ```bash
-./install.sh --target copilot                  # ~/.copilot/skills/logs (personal)
-./install.sh --dest /path/to/repo/.github/skills   # one repository only
-./install.sh --target claude                   # ~/.claude/skills/logs, Claude Code without the plugin
-./install.sh --target copilot --remove         # uninstall
+git clone https://github.com/nishanhegde/sap-commerce.git ~/src/sap-commerce
+cd ~/src/sap-commerce
+./install.sh --target copilot                      # personal: ~/.copilot/skills/logs, every project
+./install.sh --dest /path/to/repo/.github/skills   # or: one repository only (--copy to commit it)
 ```
 
-The default is a symlink, so `git pull` updates the skill; `--copy` copies it instead. Don't
-install the plugin and `--target claude` together, or Claude Code lists the skill twice.
+The default is a symlink to your clone, so `git pull` updates the skill. `--copy` copies the
+folder instead (use it when you commit the skill into another repository's `.github/skills`,
+since a symlink to your clone would not work for teammates). Uninstall with
+`./install.sh --target copilot --remove`.
 
-Local agents only: the Copilot cloud coding agent has no Chrome tab. The Copilot skill folders
-above are not yet verified on every Copilot client.
+**2. Allow macOS to control Chrome.** Same requirements as above (Chrome *Allow JavaScript from
+Apple Events*, dashboard tab open and logged in). The Automation prompt now names the app that
+runs the command: **Visual Studio Code** for VS Code, or your terminal app for Copilot CLI.
+
+**3. Use it.**
+
+- **VS Code:** open Copilot Chat in **Agent** mode (skills are not used in Ask or Edit mode) and
+  ask, e.g. *"top errors on prod in the last hour"*. Copilot picks the skill from its
+  description; to call it explicitly, type `/logs` in the chat. Reload the window
+  (*Developer: Reload Window*) after installing so the skill is discovered.
+- **Copilot CLI:** start `copilot` in your project and ask the same way. `/skills list` shows
+  whether `logs` was found; `/skills reload` picks it up without restarting.
+- The skill runs `python3 <skill-dir>/scripts/kibana_cli.py …` in the terminal. Copilot asks
+  before each terminal command; approve it, or allow `python3` for the session. The
+  `allowed-tools` line in `SKILL.md` is a Claude Code feature and is ignored by Copilot.
+- Project config works the same: Copilot reads `<repo>/.claude/sap-commerce.json` and
+  `~/.config/sap-commerce/config.json` through the CLI (the `.claude` folder name is just where
+  the file lives).
+
+**Notes**
+
+- Local agents only. The Copilot **cloud** coding agent (assigning an issue to Copilot on
+  GitHub) runs on a remote machine with no Chrome tab, so the skill cannot work there.
+- VS Code also reads `~/.claude/skills`. If you use `--target all` (or `--target claude` and
+  `--target copilot`), VS Code may list the skill twice; install one of them.
+- Copilot support is not yet verified on every Copilot client; please report what you find.
+
+### Other Agent Skills agents
+
+`./install.sh --dest <that agent's skills dir>` works for any agent that reads Agent Skills and
+can run terminal commands. `./install.sh --target claude` installs into `~/.claude/skills/logs`
+for Claude Code without the plugin; don't combine that with the plugin, or Claude Code lists the
+skill twice.
 
 ## Configuration (optional)
 
