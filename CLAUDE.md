@@ -1,0 +1,83 @@
+# sap-commerce — Claude Code plugin / Agent Skills for SAP Commerce Cloud
+
+Personal repo, **private on GitHub** (`nishanhegde/sap-commerce`) until fully tested. First skill:
+**`logs`** — read-only search of SAP Commerce Cloud (CCv2) logs (SAP Cloud Logging / OpenSearch
+Dashboards, "Kibana") through the user's logged-in Chrome tab. Must work in **Claude Code and
+GitHub Copilot** (Agent Skills).
+
+Plan and open decisions: [`docs/repo-plan.md`](docs/repo-plan.md). Phase A done (0.4.0);
+next = **Phase B** (switch own install to the GitHub marketplace), then Phase C (Copilot).
+
+## Current state (2026-12-07)
+- Plugin `sap-commerce` v0.4.0, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
+  marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
+- 37 unit tests green on Python 3.9 and 3.14. Live-tested (as 0.3.1) against prod and stage.
+- Old names (`sap-commerce-kibana-logs` config files, `$SAP_KIBANA_CONFIG`, env key `url`) are
+  still read as fallbacks — remove after one release.
+
+## Layout
+```
+.claude-plugin/plugin.json, marketplace.json
+skills/logs/                         SELF-CONTAINED Agent Skill (ships as-is to Copilot)
+  SKILL.md                           agent-neutral: paths are <skill-dir>/..., no ${CLAUDE_PLUGIN_ROOT}
+  scripts/kibana_cli.py              CLI: config | tabs | patterns | search | top | histogram
+  scripts/config.py                  projects × envs config (repo file + user file, merged)
+  scripts/envs.py                    env auto-detection + 24h cache
+  scripts/chrome_session/            osascript transport: find tab, run JS in it, map errors
+  examples/sap-commerce.json
+tests/test_kibana_cli.py             unittest, offline (no Chrome needed)
+install.sh                           symlink/copy skills for claude | copilot | --dest
+.github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos)
+docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
+```
+
+## How it works (don't break these)
+- **Transport:** `osascript` finds the Chrome tab by origin and runs a sync `XMLHttpRequest`
+  inside it (`execute javascript`); Chrome attaches the SSO cookie. No credentials anywhere.
+  Result is tagged with a marker so discarded/frozen tabs are skipped.
+- **Endpoint:** `POST /internal/search/opensearch` with `{"params": {"index", "body"}}`, headers
+  `osd-xsrf: true`. Index `logs-json-*`. Index patterns via `GET /api/saved_objects/_find`.
+- **Read-only guardrails:** method+path allow-list (only the two endpoints above), blocked
+  substrings/segments (delete, update, bulk, `_doc`, save, …), queries containing `script` refused.
+  Never widen these without an explicit decision.
+- **CCv2 log schema:** app fields under `logs.*` (`level`, `loggerName`, `message`, `thread`,
+  `thrown.extendedStackTrace`, `thrown.cause`, `origin` = PLATFORM | access-log | catalina);
+  aspect in `kubernetes.labels.ccv2_cx_sap_com_platform-aspect`; build in
+  `kubernetes.annotations.ccv2_cx_sap_com_build-code`; env code (p1/s1/d1) in
+  `kubernetes.annotations.environment` on **proxy** pods only. Text fields: aggregate on `.keyword`.
+- **One logging instance per CCv2 environment** (own `dashboards-sf-<uuid>` URL). Env label =
+  config URL match first, else auto-detected code. Never guess between envs: several open and
+  no `--env` → error. Env configured with a URL only matches that URL (other projects' `s1` is
+  not ours).
+- **Config:** repo `.claude/sap-commerce.json` (single project or `projects` map) +
+  user `~/.config/sap-commerce/config.json` (wins, deep-merged). Env keys: `code`, `logs` (URL;
+  `url` = alias, normalized to `logs` per source before merging). Project resolution:
+  `--project` → repo file → longest `paths` match on cwd → only project → zero-config.
+- `--ours` = loggers under `ownPackages` (`pkg.*`), OR-ed with `--logger`. Repeat/comma = OR.
+
+## Working rules
+- **No project/company specifics in the source** (names, URLs, packages). They belong in the
+  user's config. Before any commit/publish run the scan from the plan's pre-publish checklist.
+- Python 3.9+ compatible, **stdlib only**. macOS + Chrome only (AppleScript).
+- Each skill folder must stay self-contained (Copilot copies the folder). Shared code is copied
+  per skill; add a CI identity check when a second skill exists.
+- SKILL.md stays agent-neutral (no Claude-only variables/tools in instructions).
+- Tests: `python3 -m unittest discover -s tests` (3.9 check: `uv run --no-project --python 3.9 python -m unittest discover -s tests`).
+- Live smoke test (needs a logged-in Cloud Logging tab and Chrome *View → Developer → Allow
+  JavaScript from Apple Events*): `python3 skills/logs/scripts/kibana_cli.py tabs`, then
+  `--env <env> top --since 15m --level ERROR --by aspect`.
+- Installed plugin copies are **snapshots**: bump `version` in `plugin.json` and
+  `marketplace.json` (+ CHANGELOG), push, then `claude plugin marketplace update sap-commerce` +
+  `claude plugin update sap-commerce@sap-commerce`; restart Claude Code.
+- Repo stays **private** until the maintainer says otherwise.
+
+## Switching the maintainer to the published repo (Phase B)
+```bash
+claude plugin uninstall sap-commerce-kibana-logs@local-plugins
+claude plugin marketplace remove local-plugins
+claude plugin marketplace add nishanhegde/sap-commerce
+claude plugin install sap-commerce@sap-commerce
+# optional (old path is still read as a fallback):
+mkdir -p ~/.config/sap-commerce && mv ~/.config/sap-commerce-kibana-logs/config.json ~/.config/sap-commerce/
+```
+Install is user-scope, so the skill is then available in every project's sessions.

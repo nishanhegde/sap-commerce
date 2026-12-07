@@ -1,0 +1,11 @@
+{
+  "project": "acme",
+  "ownPackages": ["com.acme"],
+  "notes": "Optional project rules shown to the agent, e.g. which log lines feed alerting.",
+  "envs": {
+    "prod":  { "code": "p1", "logs": "https://dashboards-sf-<uuid>.cls-NN.cloud.logs.services.eu10.hana.ondemand.com" },
+    "stage": { "code": "s1", "logs": "https://dashboards-sf-<uuid>.cls-NN.cloud.logs.services.eu10.hana.ondemand.com" },
+    "dev":   { "code": "d1" },
+    "uat":   { "code": "q1" }
+  }
+}
