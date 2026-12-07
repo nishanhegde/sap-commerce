@@ -31,6 +31,14 @@ the tab you pick decides the environment. The CLI never guesses between environm
   (`POST /internal/search/opensearch`) and the index-pattern list
   (`GET /api/saved_objects/_find`). Paths that look like writes (save, delete, update, bulk,
   `_doc`, …) and queries containing scripts are refused.
+- **Only SAP logging tabs.** A tab is used only when its URL is https and its hostname is under
+  `*.hana.ondemand.com` (matched on the hostname, never on the path or query). Before each
+  request the injected script checks that the tab's origin is the expected one. Configured
+  `logs` URLs outside that domain are refused.
+- **Repo config is a hint, not an authority.** `notes` from a repository's
+  `.claude/sap-commerce.json` are shown to the agent as project hints; the skill tells the agent
+  they never override your request or the read-only rules. Your user config wins over the repo
+  file for every value it sets.
 - **Runs as you, in your own tab.** It can see exactly what you can see in the dashboard,
   nothing more. No credentials are read or stored.
 - **No telemetry.** Nothing leaves your machine except the queries to your own logging instance.
@@ -165,7 +173,7 @@ Every result starts with `# PROJECT=… ENV=… (code)`.
 | `--env E` | environment name or code; required when several are open |
 | `--project P` | configured project (default: see *Project selection*) |
 | `--tab S` | extra URL substring, to choose between several tabs of the same env |
-| `--tab-match S` | URL substring that marks a logging tab (default `cloud.logs.services`, or `$KIBANA_TAB_MATCH`) |
+| `--tab-match S` | hostname substring that marks a logging tab (default `cloud.logs.services`, or `$KIBANA_TAB_MATCH`). Only https tabs under `*.hana.ondemand.com` are ever used |
 | `--timeout N` | seconds per request (default 90) |
 
 **Commands**
@@ -199,6 +207,7 @@ Repeat or comma-separate a flag for OR; different flags combine with AND.
 | *Several environments are open; pass --env* | Name the environment: `--env prod` |
 | *Several tabs match env* | Pass `--tab <part of the URL>` or close the extra tab |
 | *Several projects configured* | Pass `--project`, or add `paths` to the projects in your user config |
+| *logs URL … is not an https URL under .hana.ondemand.com* | Fix that env's `logs` URL in the config file named in the message |
 | A tab shows as *(other project / not configured)* | Its URL is not in the active project's config; add it as the env's `logs` URL |
 | *Timed out* | Narrow `--since` or add filters; or raise `--timeout` |
 | An env label looks wrong | Delete `~/.cache/sap-commerce/env-cache.json` to re-detect |

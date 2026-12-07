@@ -22,6 +22,8 @@ import json
 import os
 from urllib.parse import urlsplit
 
+from chrome_session.tabs import ALLOWED_HOST_SUFFIX, is_logging_url
+
 REPO_CONFIG = os.path.join(".claude", "sap-commerce.json")
 LEGACY_REPO_CONFIG = os.path.join(".claude", "sap-commerce-kibana-logs.json")
 DEFAULT_USER_CONFIG = os.path.expanduser("~/.config/sap-commerce/config.json")
@@ -109,9 +111,21 @@ def load(cwd=None, user_path=None):
     repo_projects, repo_default = normalize(_read(repo_path) if repo_path else None)
     user_path = user_path or USER_CONFIG
     user_projects, _ = normalize(_read(user_path))
-    return {"projects": deep_merge(repo_projects, user_projects),
+    projects = deep_merge(repo_projects, user_projects)
+    validate(projects)
+    return {"projects": projects,
             "repoDefault": repo_default,
             "sources": [p for p in (repo_path, user_path if os.path.isfile(user_path) else None) if p]}
+
+
+def validate(projects):
+    """Refuse dashboard URLs outside SAP Cloud Logging hosts (a repo file is not trusted for that)."""
+    for pname, p in projects.items():
+        for ename, e in ((p or {}).get("envs") or {}).items():
+            url = (e or {}).get("logs")
+            if url and not is_logging_url(url):
+                raise ConfigError("Project '%s', env '%s': logs URL %r is not an https URL under %s"
+                                  % (pname, ename, url, ALLOWED_HOST_SUFFIX))
 
 
 def _path_match_len(cwd, paths):

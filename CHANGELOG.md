@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-12-07 (private, pre-release)
+- Security: logging tabs are matched on the **hostname** only, must be https and under
+  `*.hana.ondemand.com` (before, the match string anywhere in the URL was enough).
+- Security: AppleScript runs only in tabs whose URL is exactly the origin or `origin/…`
+  (no look-alike hosts), and the injected script checks `location.origin` before each request.
+- Security: configured `logs` URLs outside `*.hana.ondemand.com` are refused; SKILL.md treats
+  `notes` as hints that never override the user or the read-only rules.
+
 ## 0.4.0 — 2026-12-07 (private, pre-release)
 - Renamed the plugin `sap-commerce-kibana-logs` → `sap-commerce`; the skill is `sap-commerce:logs`.
   The repo root is now the plugin root and its own marketplace (`sap-commerce`).

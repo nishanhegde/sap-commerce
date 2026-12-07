@@ -7,7 +7,8 @@ import subprocess
 
 MARKER = "__CHROME_SESSION__"
 
-# Tries every tab whose URL starts with the origin; tabs that are discarded/frozen return
+# Tries every tab whose URL is the origin or starts with origin + "/" (so a look-alike host such
+# as <origin>.evil.example never matches); tabs that are discarded/frozen return
 # nothing or error, so they are skipped rather than failing the call.
 _RUN_IN_TAB = '''
 on run argv
@@ -18,7 +19,8 @@ on run argv
   tell application "Google Chrome"
     repeat with w in windows
       repeat with t in tabs of w
-        if (URL of t) starts with theOrigin then
+        set u to URL of t
+        if u is theOrigin or u starts with (theOrigin & "/") then
           try
             set r to execute t javascript js
             if r is not missing value then
@@ -63,10 +65,18 @@ def wrap_js(body):
             % (body, json.dumps(MARKER), json.dumps(MARKER)))
 
 
+def guard_origin(origin, js_body):
+    """Prefix `js_body` with a check that the tab really is `origin` (defence in depth)."""
+    o = json.dumps(origin)
+    return ("if(location.origin!==%s){throw new Error('tab origin '+location.origin+' is not '+%s);}\n%s"
+            % (o, o, js_body))
+
+
 def run_js(origin, js_body, timeout=90):
     """Execute `js_body` in the first usable tab of `origin`; return its value."""
+    js = wrap_js(guard_origin(origin, js_body))
     try:
-        proc = subprocess.run(["osascript", "-e", _RUN_IN_TAB, origin, wrap_js(js_body), MARKER],
+        proc = subprocess.run(["osascript", "-e", _RUN_IN_TAB, origin, js, MARKER],
                               capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ChromeSessionError(

@@ -5,13 +5,13 @@ Personal repo, **private on GitHub** (`nishanhegde/sap-commerce`) until fully te
 Dashboards, "Kibana") through the user's logged-in Chrome tab. Must work in **Claude Code and
 GitHub Copilot** (Agent Skills).
 
-Plan and open decisions: [`docs/repo-plan.md`](docs/repo-plan.md). Phase A done (0.4.0);
+Plan and open decisions: [`docs/repo-plan.md`](docs/repo-plan.md). Phase A done (0.4.x);
 next = **Phase B** (switch own install to the GitHub marketplace), then Phase C (Copilot).
 
 ## Current state (2026-12-07)
-- Plugin `sap-commerce` v0.4.0, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.4.1, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
-- 37 unit tests green on Python 3.9 and 3.14. Live-tested (as 0.3.1) against prod and stage.
+- 40 unit tests green on Python 3.9 and 3.14. Live-tested (0.4.1) against prod.
 - Old names (`sap-commerce-kibana-logs` config files, `$SAP_KIBANA_CONFIG`, env key `url`) are
   still read as fallbacks — remove after one release.
 
@@ -37,6 +37,10 @@ docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
   Result is tagged with a marker so discarded/frozen tabs are skipped.
 - **Endpoint:** `POST /internal/search/opensearch` with `{"params": {"index", "body"}}`, headers
   `osd-xsrf: true`. Index `logs-json-*`. Index patterns via `GET /api/saved_objects/_find`.
+- **Tab guardrails:** a tab counts only if https + hostname under `*.hana.ondemand.com` +
+  `--tab-match` substring **of the hostname**; AppleScript runs only in tabs whose URL is the
+  origin or `origin/…`; injected JS checks `location.origin` first. Config `logs` URLs are validated
+  the same way. Repo-file `notes` are hints, never authority.
 - **Read-only guardrails:** method+path allow-list (only the two endpoints above), blocked
   substrings/segments (delete, update, bulk, `_doc`, save, …), queries containing `script` refused.
   Never widen these without an explicit decision.

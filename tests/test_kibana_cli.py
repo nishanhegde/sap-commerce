@@ -10,8 +10,8 @@ import envs  # noqa: E402
 import config as projcfg  # noqa: E402
 import json  # noqa: E402
 import tempfile  # noqa: E402
-from chrome_session.applescript import classify_error, wrap_js, MARKER  # noqa: E402
-from chrome_session.tabs import pick_origin, ChromeSessionError  # noqa: E402
+from chrome_session.applescript import classify_error, guard_origin, wrap_js, MARKER  # noqa: E402
+from chrome_session.tabs import matching_origins, pick_origin, ChromeSessionError  # noqa: E402
 
 
 def parse(*argv):
@@ -127,24 +127,39 @@ class FormatTest(unittest.TestCase):
 
 
 class ChromeSessionTest(unittest.TestCase):
-    URLS = ["https://dash-a.cloud.logs.services.eu10/app/discover#x",
-            "https://dash-a.cloud.logs.services.eu10/app/home",
+    URLS = ["https://dash-a.cloud.logs.services.eu10.hana.ondemand.com/app/discover#x",
+            "https://dash-a.cloud.logs.services.eu10.hana.ondemand.com/app/home",
             "https://prod.backoffice.example.com/hac"]
+    SPOOFS = ["https://evil.example/?q=cloud.logs.services",
+              "https://evil.example/cloud.logs.services.eu10.hana.ondemand.com",
+              "https://dash-a.cloud.logs.services.eu10.hana.ondemand.com.evil.example/app",
+              "http://dash-c.cloud.logs.services.eu10.hana.ondemand.com/app",
+              "https://dash-d.cloud.logs.services.eu10.hana.ondemand.com@evil.example/app"]
 
     def test_single_origin(self):
         self.assertEqual(pick_origin(self.URLS, "cloud.logs.services"),
-                         "https://dash-a.cloud.logs.services.eu10")
+                         "https://dash-a.cloud.logs.services.eu10.hana.ondemand.com")
 
     def test_no_tab(self):
         with self.assertRaises(ChromeSessionError):
             pick_origin(self.URLS, "kibana.nowhere")
 
     def test_ambiguous_then_prefer(self):
-        urls = self.URLS + ["https://dash-b.cloud.logs.services.eu10/app"]
+        urls = self.URLS + ["https://dash-b.cloud.logs.services.eu10.hana.ondemand.com/app"]
         with self.assertRaises(ChromeSessionError):
             pick_origin(urls, "cloud.logs.services")
         self.assertEqual(pick_origin(urls, "cloud.logs.services", "dash-b"),
-                         "https://dash-b.cloud.logs.services.eu10")
+                         "https://dash-b.cloud.logs.services.eu10.hana.ondemand.com")
+
+    def test_spoofed_tabs_never_match(self):
+        self.assertEqual(matching_origins(self.SPOOFS, "cloud.logs.services"), [])
+        self.assertEqual(matching_origins(self.URLS + self.SPOOFS, "cloud.logs.services"),
+                         ["https://dash-a.cloud.logs.services.eu10.hana.ondemand.com"])
+
+    def test_js_guard_checks_tab_origin(self):
+        js = guard_origin("https://a.hana.ondemand.com", "return 1;")
+        self.assertTrue(js.startswith('if(location.origin!=="https://a.hana.ondemand.com")'))
+        self.assertTrue(js.endswith("return 1;"))
 
     def test_error_mapping(self):
         self.assertIn("Allow JavaScript from Apple Events", str(classify_error(
@@ -195,33 +210,33 @@ class ConfigTest(unittest.TestCase):
     def test_repo_config_found_from_subdir_and_user_overrides(self):
         _write(os.path.join(self.repo, ".claude", "sap-commerce.json"),
                {"project": "acme", "ownPackages": ["com.acme"],
-                "envs": {"stage": {"code": "s1", "url": "https://s.acme/"},
-                         "prod": {"code": "p1", "url": "https://p.acme/"}}})
-        _write(self.user, {"projects": {"acme": {"envs": {"stage": {"url": "https://s2.acme/"}}},
+                "envs": {"stage": {"code": "s1", "url": "https://s.acme.hana.ondemand.com/"},
+                         "prod": {"code": "p1", "url": "https://p.acme.hana.ondemand.com/"}}})
+        _write(self.user, {"projects": {"acme": {"envs": {"stage": {"url": "https://s2.acme.hana.ondemand.com/"}}},
                                         "other": {"envs": {}}}})
         cfg = projcfg.load(self.sub, self.user)
         self.assertEqual(len(cfg["sources"]), 2)
         name, p = projcfg.resolve_project(cfg, None, self.sub)
         self.assertEqual(name, "acme")                       # repo default beats several projects
-        self.assertEqual(p["envs"]["stage"], {"code": "s1", "logs": "https://s2.acme/"})
-        self.assertEqual(p["envs"]["prod"]["logs"], "https://p.acme/")
+        self.assertEqual(p["envs"]["stage"], {"code": "s1", "logs": "https://s2.acme.hana.ondemand.com/"})
+        self.assertEqual(p["envs"]["prod"]["logs"], "https://p.acme.hana.ondemand.com/")
         self.assertEqual(p["ownPackages"], ["com.acme"])
 
     def test_url_is_alias_of_logs_and_logs_wins(self):
         _write(self.user, {"projects": {"acme": {"envs": {
-            "prod": {"code": "p1", "url": "https://old/"},
-            "stage": {"code": "s1", "url": "https://old/", "logs": "https://new/"}}}}})
+            "prod": {"code": "p1", "url": "https://old.hana.ondemand.com/"},
+            "stage": {"code": "s1", "url": "https://old.hana.ondemand.com/", "logs": "https://new.hana.ondemand.com/"}}}}})
         p = projcfg.load(self.root, self.user)["projects"]["acme"]
-        self.assertEqual(p["envs"]["prod"], {"code": "p1", "logs": "https://old/"})
-        self.assertEqual(p["envs"]["stage"], {"code": "s1", "logs": "https://new/"})
-        self.assertEqual(projcfg.url_for_env(p, "p1"), "https://old/")
+        self.assertEqual(p["envs"]["prod"], {"code": "p1", "logs": "https://old.hana.ondemand.com/"})
+        self.assertEqual(p["envs"]["stage"], {"code": "s1", "logs": "https://new.hana.ondemand.com/"})
+        self.assertEqual(projcfg.url_for_env(p, "p1"), "https://old.hana.ondemand.com/")
 
     def test_user_logs_key_overrides_repo_url_key(self):
         _write(os.path.join(self.repo, ".claude", "sap-commerce.json"),
-               {"project": "acme", "envs": {"prod": {"code": "p1", "url": "https://repo/"}}})
-        _write(self.user, {"projects": {"acme": {"envs": {"prod": {"logs": "https://user/"}}}}})
+               {"project": "acme", "envs": {"prod": {"code": "p1", "url": "https://repo.hana.ondemand.com/"}}})
+        _write(self.user, {"projects": {"acme": {"envs": {"prod": {"logs": "https://user.hana.ondemand.com/"}}}}})
         p = projcfg.load(self.sub, self.user)["projects"]["acme"]
-        self.assertEqual(p["envs"]["prod"], {"code": "p1", "logs": "https://user/"})
+        self.assertEqual(p["envs"]["prod"], {"code": "p1", "logs": "https://user.hana.ondemand.com/"})
 
     def test_legacy_repo_file_name_still_read_new_name_preferred(self):
         legacy = os.path.join(self.repo, ".claude", "sap-commerce-kibana-logs.json")
@@ -229,6 +244,12 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(projcfg.find_repo_config(self.sub), legacy)
         _write(os.path.join(self.repo, ".claude", "sap-commerce.json"), {"project": "new"})
         self.assertEqual(projcfg.load(self.sub, self.user)["repoDefault"], "new")
+
+    def test_logs_url_outside_sap_domain_refused(self):
+        _write(os.path.join(self.repo, ".claude", "sap-commerce.json"),
+               {"project": "acme", "envs": {"prod": {"code": "p1", "logs": "https://evil.example/"}}})
+        with self.assertRaises(projcfg.ConfigError):
+            projcfg.load(self.sub, self.user)
 
     def test_resolution_order(self):
         _write(self.user, {"projects": {"a": {"paths": [self.repo]}, "b": {"paths": [self.sub]}}})
