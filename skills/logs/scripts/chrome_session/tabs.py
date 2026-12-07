@@ -4,34 +4,9 @@ A tab qualifies only when its URL is https and its *hostname* is under SAP's dom
 (`*.hana.ondemand.com`) and contains the match string. Substrings elsewhere in the URL
 (path, query, fragment) never count, so another site cannot pose as a logging instance.
 """
-import subprocess
 from urllib.parse import urlsplit
 
-from .applescript import ChromeSessionError, classify_error
-
-_LIST_TABS = '''
-set out to ""
-tell application "Google Chrome"
-  repeat with w in windows
-    repeat with t in tabs of w
-      set out to out & (URL of t) & linefeed
-    end repeat
-  end repeat
-end tell
-return out
-'''
-
-
-def list_tab_urls(timeout=15):
-    try:
-        proc = subprocess.run(["osascript", "-e", _LIST_TABS],
-                              capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ChromeSessionError("Timed out listing Chrome tabs (is Chrome responding?)")
-    if proc.returncode != 0:
-        raise classify_error(proc.stderr)
-    return [u.strip() for u in proc.stdout.splitlines() if u.strip()]
-
+from .common import ChromeSessionError  # noqa: F401
 
 ALLOWED_HOST_SUFFIX = ".hana.ondemand.com"
 

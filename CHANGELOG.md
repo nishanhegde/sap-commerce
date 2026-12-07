@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-07 (private, pre-release)
+- **Linux and Windows:** new Chrome DevTools Protocol transport (`--browser cdp`, default
+  outside macOS). It talks to a Chrome started with `--remote-debugging-port` and its own
+  profile, on 127.0.0.1 only; standard library only (small built-in WebSocket client).
+- New command `chrome`: starts that browser (Chrome, Chromium or Edge; `$SAP_COMMERCE_CHROME`)
+  with the profile `~/.cache/sap-commerce/chrome-profile` and opens the project's dashboards.
+- New options `--browser auto|applescript|cdp` (`$SAP_COMMERCE_BROWSER`) and `--cdp-port`
+  (`$SAP_COMMERCE_CDP_PORT`, default 9222). `config` shows the transport in use.
+- Same guardrails on both transports: tab URL must be the origin or `origin/…`, the injected
+  script checks `location.origin`, read-only allow-list unchanged.
+- Output no longer fails on consoles that cannot print every character (Windows code pages).
+- CI: tests also on Windows.
+
 ## 0.4.1 — 2026-12-07 (private, pre-release)
 - Security: logging tabs are matched on the **hostname** only, must be https and under
   `*.hana.ondemand.com` (before, the match string anywhere in the URL was enough).

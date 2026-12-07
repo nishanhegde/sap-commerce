@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Read-only CLI for SAP Cloud Logging (OpenSearch Dashboards) through a logged-in Chrome tab.
 
-Subcommands: tabs, patterns, search, top, histogram. Only search/list endpoints are allowed.
+Subcommands: config, tabs, patterns, search, top, histogram, chrome. Only search/list endpoints
+are allowed. Browser transport: AppleScript on macOS, Chrome DevTools Protocol elsewhere (--browser).
 Each CCv2 environment has its own logging instance; --project/--env pick the tab
 (config.py for configuration, envs.py for auto-detection).
 """
@@ -14,7 +15,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as projcfg  # noqa: E402
 import envs  # noqa: E402
-from chrome_session import ChromeSessionError, list_tab_urls, matching_origins, run_js  # noqa: E402
+import chrome_session  # noqa: E402
+from chrome_session import ChromeSessionError, is_logging_url, list_tab_urls, matching_origins, run_js  # noqa: E402
+from chrome_session import launch as browser_launch  # noqa: E402
 
 DEFAULT_TAB_MATCH = os.environ.get("KIBANA_TAB_MATCH", "cloud.logs.services")
 DEFAULT_INDEX = "logs-json-*"
@@ -345,8 +348,9 @@ def choose_env(labelled, wanted, project, project_name=None):
                            % (wanted, "\n  ".join(o for o, _ in hits)))
         return hits[0]
     if not labelled:
-        raise CliError("No logging tab open in Chrome%s. Open the Cloud Logging dashboard and log in."
-                       % ((" for project '%s'" % project_name) if project_name else ""))
+        where = "the browser started by 'kibana_cli.py chrome'" if chrome_session.current()[0] == "cdp" else "Chrome"
+        raise CliError("No logging tab open in %s%s. Open the Cloud Logging dashboard and log in."
+                       % (where, (" for project '%s'" % project_name) if project_name else ""))
     if len(labelled) > 1:
         raise CliError("Several environments are open; pass --env:\n  "
                        + "\n  ".join("%s  %s" % (describe(l, project_name), o) for o, l in labelled))
@@ -384,6 +388,8 @@ def cmd_config(args):
     cfg = projcfg.load()
     print("sources: %s" % (", ".join(cfg["sources"]) or "none (zero-config: envs auto-detected)"))
     print("  repo file: <repo>/%s   user file: %s" % (projcfg.REPO_CONFIG, projcfg.USER_CONFIG))
+    transport, port = chrome_session.current()
+    print("browser: %s%s" % (transport, (" (DevTools port %d)" % port) if transport == "cdp" else ""))
     print("projects: %s" % (", ".join(sorted(cfg["projects"])) or "-"))
     name, project = projcfg.resolve_project(cfg, args.project)
     if not name:
@@ -394,6 +400,29 @@ def cmd_config(args):
     print("  ownPackages: %s" % (", ".join(project.get("ownPackages") or []) or "-"))
     if project.get("notes"):
         print("  notes: %s" % project["notes"])
+
+
+def cmd_chrome(args):
+    """Start the debug-enabled browser for the CDP transport, opening the project's dashboards."""
+    urls = []
+    for u in args.url or []:
+        if not is_logging_url(u):
+            raise CliError("--url %r is not an https URL under .hana.ondemand.com" % u)
+        urls.append(u)
+    if not args.url:
+        _, project = projcfg.resolve_project(projcfg.load(), args.project)
+        wanted = (args.env or "").lower()
+        for name, e in (project.get("envs") or {}).items():
+            if e.get("logs") and (not wanted or wanted in (name.lower(), str(e.get("code", "")).lower())):
+                if not is_logging_url(e["logs"]):  # config.load() checks too; never pass anything else
+                    raise CliError("env '%s': logs URL %r is not an https URL under .hana.ondemand.com"
+                                   % (name, e["logs"]))
+                urls.append(e["logs"])
+    _, port = chrome_session.current()
+    print(browser_launch.launch(port=port, profile=args.profile, urls=urls))
+    print("Opened: %s" % (", ".join(urls) if urls else "(no configured logs URL; open the Cloud "
+                                                         "Logging dashboard in that window)"))
+    print("Log in once in that window; the profile keeps the session. Then: --browser cdp tabs")
 
 
 def cmd_patterns(args):
@@ -478,11 +507,19 @@ def build_parser():
     ap.add_argument("--env", help="env name or code (prod, stage, uat, p1, s1, ...); required when several are open")
     ap.add_argument("--tab", help="extra URL substring to choose among several instances")
     ap.add_argument("--timeout", type=int, default=90)
+    ap.add_argument("--browser", choices=("auto", "applescript", "cdp"),
+                    help="transport: applescript (macOS), cdp (any OS, Chrome with remote debugging); "
+                         "default $SAP_COMMERCE_BROWSER or auto")
+    ap.add_argument("--cdp-port", type=int, help="DevTools port (default $SAP_COMMERCE_CDP_PORT or 9222)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("config", help="show configuration, projects, envs and notes").set_defaults(fn=cmd_config)
     sub.add_parser("tabs", help="list open logging tabs with project/env labels").set_defaults(fn=cmd_tabs)
     sub.add_parser("patterns", help="list index patterns").set_defaults(fn=cmd_patterns)
+    c = sub.add_parser("chrome", help="start Chrome with remote debugging for --browser cdp")
+    c.add_argument("--url", action="append", help="dashboard URL to open (default: the project's logs URLs)")
+    c.add_argument("--profile", default=browser_launch.DEFAULT_PROFILE, help="browser profile directory")
+    c.set_defaults(fn=cmd_chrome, force_cdp=True)
 
     s = sub.add_parser("search", help="fetch log entries")
     add_filters(s)
@@ -509,7 +546,11 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # e.g. a Windows console code page
     try:
+        browser = "cdp" if getattr(args, "force_cdp", False) else args.browser
+        chrome_session.configure(browser, args.cdp_port)
         args.fn(args)
     except (CliError, ChromeSessionError, projcfg.ConfigError) as e:
         print("ERROR: %s" % e, file=sys.stderr)

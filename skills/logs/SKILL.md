@@ -11,10 +11,16 @@ CLI: `python3 <skill-dir>/scripts/kibana_cli.py [--project P] --env E <cmd> [fil
 
 `<skill-dir>` is the directory containing this SKILL.md (scripts ship inside the skill, so it
 works in any agent that supports skills and can run terminal commands). Python 3.9+, stdlib only.
+On Windows the interpreter is usually `python` or `py -3` instead of `python3`.
 
 Runs inside the user's open Chrome tab of the environment's Cloud Logging dashboard
 (`dashboards-sf-*.cloud.logs.services.*.hana.ondemand.com`), so their SSO session authenticates it.
 Only search/list endpoints are allowed; anything that could write is refused.
+
+**Browser.** On macOS it uses the user's normal Chrome (AppleScript). On Linux and Windows (or
+with `--browser cdp` / `SAP_COMMERCE_BROWSER=cdp`) it uses a separate Chrome window started
+with remote debugging: if `tabs` says *No Chrome with remote debugging*, run `chrome` (opens the
+project's configured dashboards in that window) and ask the user to log in there once.
 
 ## Start here
 1. Run `config` once per session: it shows the active project, its environments, `ownPackages`
@@ -42,6 +48,7 @@ Every result starts with `# PROJECT=… ENV=… (code)` — state project and en
 | `config` | configuration sources, projects, envs, ownPackages, notes |
 | `tabs` | open logging tabs with their project/env label |
 | `patterns` | list index patterns |
+| `chrome [--env E] [--url U]` | start the remote-debugging Chrome window (Linux/Windows, `--browser cdp`) |
 | `search` | log lines (`--size` ≤ 500, default 50; `--stack N` frames, `--json` raw, `--asc`) |
 | `top --by logger\|level\|aspect\|pod\|message\|exception\|<field>` | counts per value (`--buckets`) |
 | `histogram --interval 5m [--split level]` | counts over time (spikes, did a job run) |
@@ -86,3 +93,5 @@ The older names `.claude/sap-commerce-kibana-logs.json` and
 - *Several environments are open* → pass `--env`. *Several projects configured* → pass `--project`.
 - *Timed out* → narrow the time range or filters (or raise `--timeout`).
 - *Several tabs match env* → pass `--tab <URL substring>`.
+- *No Chrome with remote debugging* → run `chrome`, then ask the user to log in in that window.
+- *osascript not found* → not macOS: pass `--browser cdp` (or set `SAP_COMMERCE_BROWSER=cdp`).

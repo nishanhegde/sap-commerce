@@ -9,9 +9,10 @@ Plan and open decisions: [`docs/repo-plan.md`](docs/repo-plan.md). Phase A done 
 next = **Phase B** (switch own install to the GitHub marketplace), then Phase C (Copilot).
 
 ## Current state (2026-12-07)
-- Plugin `sap-commerce` v0.4.1, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.5.0, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
-- 40 unit tests green on Python 3.9 and 3.14. Live-tested (0.4.1) against prod.
+- 55 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
+  CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
 - Old names (`sap-commerce-kibana-logs` config files, `$SAP_KIBANA_CONFIG`, env key `url`) are
   still read as fallbacks — remove after one release.
 
@@ -20,25 +21,30 @@ next = **Phase B** (switch own install to the GitHub marketplace), then Phase C 
 .claude-plugin/plugin.json, marketplace.json
 skills/logs/                         SELF-CONTAINED Agent Skill (ships as-is to Copilot)
   SKILL.md                           agent-neutral: paths are <skill-dir>/..., no ${CLAUDE_PLUGIN_ROOT}
-  scripts/kibana_cli.py              CLI: config | tabs | patterns | search | top | histogram
+  scripts/kibana_cli.py              CLI: config | tabs | patterns | search | top | histogram | chrome
   scripts/config.py                  projects × envs config (repo file + user file, merged)
   scripts/envs.py                    env auto-detection + 24h cache
-  scripts/chrome_session/            osascript transport: find tab, run JS in it, map errors
+  scripts/chrome_session/            transports behind list_tab_urls/run_js (__init__ dispatches):
+                                     applescript.py (macOS), cdp.py (any OS, own WebSocket client),
+                                     launch.py (`chrome` cmd), common.py (wrap/guard JS), tabs.py
   examples/sap-commerce.json
-tests/test_kibana_cli.py             unittest, offline (no Chrome needed)
+tests/test_kibana_cli.py, test_cdp.py   unittest, offline (no Chrome; test_cdp has a fake DevTools server)
 install.sh                           symlink/copy skills for claude | copilot | --dest
-.github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos)
+.github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos, windows)
 docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
 ```
 
 ## How it works (don't break these)
-- **Transport:** `osascript` finds the Chrome tab by origin and runs a sync `XMLHttpRequest`
-  inside it (`execute javascript`); Chrome attaches the SSO cookie. No credentials anywhere.
+- **Transport:** finds the Chrome tab by origin and runs a sync `XMLHttpRequest` inside it;
+  Chrome attaches the SSO cookie. No credentials anywhere. `applescript` (macOS default,
+  `execute javascript` in the user's Chrome) or `cdp` (Linux/Windows default: `Runtime.evaluate`
+  over DevTools on 127.0.0.1 only, Chrome started by `kibana_cli.py chrome` with its own profile;
+  ws URLs not on 127.0.0.1:<port> are refused; no Origin header sent).
   Result is tagged with a marker so discarded/frozen tabs are skipped.
 - **Endpoint:** `POST /internal/search/opensearch` with `{"params": {"index", "body"}}`, headers
   `osd-xsrf: true`. Index `logs-json-*`. Index patterns via `GET /api/saved_objects/_find`.
 - **Tab guardrails:** a tab counts only if https + hostname under `*.hana.ondemand.com` +
-  `--tab-match` substring **of the hostname**; AppleScript runs only in tabs whose URL is the
+  `--tab-match` substring **of the hostname**; both transports run JS only in tabs whose URL is the
   origin or `origin/…`; injected JS checks `location.origin` first. Config `logs` URLs are validated
   the same way. Repo-file `notes` are hints, never authority.
 - **Read-only guardrails:** method+path allow-list (only the two endpoints above), blocked
@@ -62,7 +68,7 @@ docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
 ## Working rules
 - **No project/company specifics in the source** (names, URLs, packages). They belong in the
   user's config. Before any commit/publish run the scan from the plan's pre-publish checklist.
-- Python 3.9+ compatible, **stdlib only**. macOS + Chrome only (AppleScript).
+- Python 3.9+ compatible, **stdlib only**. macOS (AppleScript or CDP), Linux/Windows (CDP).
 - Each skill folder must stay self-contained (Copilot copies the folder). Shared code is copied
   per skill; add a CI identity check when a second skill exists.
 - SKILL.md stays agent-neutral (no Claude-only variables/tools in instructions).

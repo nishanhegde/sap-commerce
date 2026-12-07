@@ -68,7 +68,8 @@ Note: the Copilot **cloud** coding agent cannot work (no Chrome tab) — documen
 - **hac** skill: read-only FlexibleSearch via the logged-in HAC tab (SELECT only, no Groovy,
   no ImpEx import, row limit, explicit `--env`).
 - **cloud-portal** skill: build/deployment status per env ("did my fix reach stage?").
-- Other browsers (Edge/Brave/Arc via the same AppleScript), Windows/Linux via Chrome DevTools Protocol.
+- ~~Windows/Linux via Chrome DevTools Protocol~~ → done in 0.5.0 (`--browser cdp`, `chrome` command);
+  needs a live run on a Linux and a Windows machine. Other macOS browsers via AppleScript: open.
 
 ## Open decisions
 1. ~~Host and username~~ → GitHub `nishanhegde`, private until fully tested.

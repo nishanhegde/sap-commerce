@@ -19,8 +19,14 @@ stage"*, *"did the cronjob run tonight?"* or *"which build is deployed on stage?
 ## How it works
 
 No credentials, tokens or API keys. The CLI finds the Cloud Logging tab you already have open in
-Google Chrome and runs a same-origin request **inside that tab** (AppleScript
-`execute javascript`). Chrome attaches your SSO session cookie; the result comes back as JSON.
+Google Chrome and runs a same-origin request **inside that tab**. Chrome attaches your SSO
+session cookie; the result comes back as JSON. How it reaches the tab depends on the OS:
+
+| | macOS (default) | Linux, Windows (or `--browser cdp` anywhere) |
+|---|---|---|
+| Transport | AppleScript `execute javascript` | Chrome DevTools Protocol on `127.0.0.1` |
+| Browser | your normal Chrome | a separate Chrome window with its own profile, started by `kibana_cli.py chrome` |
+| Log in | already logged in | once in that window; the profile keeps the session |
 
 Each CCv2 environment has its own Cloud Logging instance (its own `dashboards-sf-<uuid>` URL), so
 the tab you pick decides the environment. The CLI never guesses between environments.
@@ -39,6 +45,10 @@ the tab you pick decides the environment. The CLI never guesses between environm
   `.claude/sap-commerce.json` are shown to the agent as project hints; the skill tells the agent
   they never override your request or the read-only rules. Your user config wins over the repo
   file for every value it sets.
+- **DevTools port (Linux/Windows).** The CDP transport only connects to `127.0.0.1` and refuses
+  WebSocket URLs that point anywhere else. While the debug browser runs, any program on your
+  machine can control that browser through the port, so it uses its own profile: use that
+  window only for Cloud Logging, and close it when you are done.
 - **Runs as you, in your own tab.** It can see exactly what you can see in the dashboard,
   nothing more. No credentials are read or stored.
 - **No telemetry.** Nothing leaves your machine except the queries to your own logging instance.
@@ -46,12 +56,18 @@ the tab you pick decides the environment. The CLI never guesses between environm
 
 ## Requirements
 
-- macOS and Google Chrome (AppleScript). Python 3.9+, standard library only.
+- Python 3.9+, standard library only. Google Chrome (or Chromium / Microsoft Edge on
+  Linux and Windows).
+- The environment's Cloud Logging dashboard open in Chrome and logged in
+  (Cloud Portal → environment → Logging).
+
+**macOS** (default transport, your normal Chrome):
+
 - Chrome: **View → Developer → Allow JavaScript from Apple Events** (turn it on once).
 - macOS asks once to let your terminal (or IDE) control Chrome: allow it
   (System Settings → Privacy & Security → Automation).
-- The environment's Cloud Logging dashboard open in Chrome and logged in
-  (Cloud Portal → environment → Logging).
+
+**Linux and Windows:** see [Linux and Windows](#linux-and-windows) below.
 
 ## Install
 
@@ -98,6 +114,8 @@ since a symlink to your clone would not work for teammates). Uninstall with
 **2. Allow macOS to control Chrome.** Same requirements as above (Chrome *Allow JavaScript from
 Apple Events*, dashboard tab open and logged in). The Automation prompt now names the app that
 runs the command: **Visual Studio Code** for VS Code, or your terminal app for Copilot CLI.
+On Linux and Windows there is no such prompt; instead start the debug browser once with
+`kibana_cli.py chrome` and log in there (see [Linux and Windows](#linux-and-windows)).
 
 **3. Use it.**
 
@@ -128,6 +146,44 @@ runs the command: **Visual Studio Code** for VS Code, or your terminal app for C
 can run terminal commands. `./install.sh --target claude` installs into `~/.claude/skills/logs`
 for Claude Code without the plugin; don't combine that with the plugin, or Claude Code lists the
 skill twice.
+
+## Linux and Windows
+
+There is no AppleScript, so the CLI talks to Chrome through the Chrome DevTools Protocol
+(CDP). Chrome only allows that when it is started with `--remote-debugging-port`, and not on
+your everyday profile, so the skill uses a **separate Chrome window with its own profile**
+(`~/.cache/sap-commerce/chrome-profile`).
+
+1. Start it (the agent can do this for you):
+
+   ```bash
+   python3 skills/logs/scripts/kibana_cli.py chrome            # Windows: py -3 ... or python ...
+   python3 skills/logs/scripts/kibana_cli.py chrome --env prod # only that env's dashboard
+   ```
+
+   It opens the `logs` URLs of your configured project. Without configuration it opens an
+   empty window: open the dashboard there yourself (Cloud Portal → environment → Logging).
+2. **Log in once in that window.** The profile keeps the session, so next time only step 1.
+3. Use the skill as usual (`tabs`, `--env prod top …`).
+
+Settings:
+
+| Setting | Meaning |
+|---|---|
+| `--browser auto\|applescript\|cdp` or `$SAP_COMMERCE_BROWSER` | `auto` (default) = AppleScript on macOS, CDP elsewhere. `cdp` also works on macOS |
+| `--cdp-port N` or `$SAP_COMMERCE_CDP_PORT` | DevTools port, default 9222 |
+| `$SAP_COMMERCE_CHROME` | browser executable, when Chrome is not found (e.g. Edge, Chromium, a portable Chrome) |
+| `chrome --profile DIR` | another profile directory |
+
+Chrome is looked up as `google-chrome`, `google-chrome-stable`, `chromium`,
+`chromium-browser`, `microsoft-edge` on Linux, and under Program Files / AppData
+(`Google\Chrome`, `Chromium`, `Microsoft\Edge`) on Windows.
+
+`install.sh` is a bash script; on Windows copy `skills/logs` into your agent's skills folder
+instead (e.g. `%USERPROFILE%\.copilot\skills\logs`), or run it from Git Bash / WSL with `--copy`.
+
+Status: tested against a real Chrome (macOS, CDP transport) and offline in CI on Linux and
+Windows; not yet tried against a live Cloud Logging instance from a Linux or Windows machine.
 
 ## Configuration (optional)
 
@@ -212,12 +268,15 @@ Every result starts with `# PROJECT=… ENV=… (code)`.
 | `--tab S` | extra URL substring, to choose between several tabs of the same env |
 | `--tab-match S` | hostname substring that marks a logging tab (default `cloud.logs.services`, or `$KIBANA_TAB_MATCH`). Only https tabs under `*.hana.ondemand.com` are ever used |
 | `--timeout N` | seconds per request (default 90) |
+| `--browser B` | `auto` (default), `applescript` (macOS) or `cdp` (any OS); or `$SAP_COMMERCE_BROWSER` |
+| `--cdp-port N` | DevTools port for `cdp` (default 9222, or `$SAP_COMMERCE_CDP_PORT`) |
 
 **Commands**
 
 | Command | Options |
 |---|---|
 | `config`, `tabs`, `patterns` | none |
+| `chrome` | starts Chrome with remote debugging for `cdp`: `--env E` opens that env's dashboard (default all configured), `--url U` opens a given dashboard, `--profile DIR` |
 | `search` | `--size N` (default 50, max 500), `--asc` oldest first, `--stack N` frames per exception (default 10, 0 = none), `--max-msg N` characters per message (default 2000), `--json` raw documents |
 | `top --by F` | `F` = `logger`, `level`, `aspect`, `pod`, `message`, `exception` or any field; `--buckets N` (default 20) |
 | `histogram` | `--interval 5m` (default), `--split F` sub-splits each bucket by a field (top 5) |
@@ -246,6 +305,10 @@ Repeat or comma-separate a flag for OR; different flags combine with AND.
 | *Several projects configured* | Pass `--project`, or add `paths` to the projects in your user config |
 | *logs URL … is not an https URL under .hana.ondemand.com* | Fix that env's `logs` URL in the config file named in the message |
 | A tab shows as *(other project / not configured)* | Its URL is not in the active project's config; add it as the env's `logs` URL |
+| *No Chrome with remote debugging on 127.0.0.1:9222* | Linux/Windows or `--browser cdp`: run `kibana_cli.py chrome`, log in in that window |
+| *DevTools is not answering on port …* after `chrome` | A Chrome using the same profile is already open without remote debugging: close it and run `chrome` again |
+| *osascript not found* | Not on macOS: pass `--browser cdp` or set `SAP_COMMERCE_BROWSER=cdp` |
+| *tab is attached to another DevTools client* | Close the DevTools panel on that tab |
 | *Timed out* | Narrow `--since` or add filters; or raise `--timeout` |
 | An env label looks wrong | Delete `~/.cache/sap-commerce/env-cache.json` to re-detect |
 
@@ -260,7 +323,8 @@ then `--env <env> top --since 15m --level ERROR --by aspect`.
 
 ## Limitations
 
-- macOS + Chrome only (AppleScript). Edge, Brave, Arc, Windows and Linux are not supported yet.
+- macOS uses Google Chrome via AppleScript; other Chromium browsers only via `--browser cdp`
+  (Chrome, Chromium and Edge are found automatically, others through `$SAP_COMMERCE_CHROME`). Linux and Windows need the separate remote-debugging window (see above).
 - CCv2 Cloud Logging (OpenSearch Dashboards) only, not the legacy CCv2 Kibana stack.
 
 ## License

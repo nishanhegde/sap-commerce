@@ -1,11 +1,22 @@
-"""Run JavaScript inside a logged-in Chrome tab via AppleScript.
+"""Run JavaScript inside a logged-in Chrome tab via AppleScript (macOS only).
 
 The tab's own session cookie authenticates the request; no credentials are handled here.
 """
-import json
 import subprocess
 
-MARKER = "__CHROME_SESSION__"
+from .common import MARKER, ChromeSessionError, guard_origin, parse_result, wrap_js  # noqa: F401
+
+_LIST_TABS = '''
+set out to ""
+tell application "Google Chrome"
+  repeat with w in windows
+    repeat with t in tabs of w
+      set out to out & (URL of t) & linefeed
+    end repeat
+  end repeat
+end tell
+return out
+'''
 
 # Tries every tab whose URL is the origin or starts with origin + "/" (so a look-alike host such
 # as <origin>.evil.example never matches); tabs that are discarded/frozen return
@@ -39,10 +50,6 @@ end run
 '''
 
 
-class ChromeSessionError(Exception):
-    pass
-
-
 def classify_error(stderr):
     s = (stderr or "").strip()
     if "JavaScript through AppleScript is turned off" in s or "Allow JavaScript from Apple Events" in s:
@@ -58,29 +65,28 @@ def classify_error(stderr):
     return ChromeSessionError("osascript failed: " + (s or "unknown error"))
 
 
-def wrap_js(body):
-    """Wrap a JS body (which must `return` a JSON-serialisable value) so the result is tagged."""
-    return ("(function(){try{var __r=(function(){%s})();return %s+JSON.stringify({ok:true,value:__r});}"
-            "catch(e){return %s+JSON.stringify({ok:false,error:String(e)});}})()"
-            % (body, json.dumps(MARKER), json.dumps(MARKER)))
+def _osascript(argv, timeout, on_timeout):
+    try:
+        return subprocess.run(["osascript"] + argv, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise ChromeSessionError("osascript not found: the AppleScript transport needs macOS. "
+                                 "Use --browser cdp (see README: Linux and Windows).")
+    except subprocess.TimeoutExpired:
+        raise ChromeSessionError(on_timeout)
 
 
-def guard_origin(origin, js_body):
-    """Prefix `js_body` with a check that the tab really is `origin` (defence in depth)."""
-    o = json.dumps(origin)
-    return ("if(location.origin!==%s){throw new Error('tab origin '+location.origin+' is not '+%s);}\n%s"
-            % (o, o, js_body))
+def list_tab_urls(timeout=15):
+    proc = _osascript(["-e", _LIST_TABS], timeout, "Timed out listing Chrome tabs (is Chrome responding?)")
+    if proc.returncode != 0:
+        raise classify_error(proc.stderr)
+    return [u.strip() for u in proc.stdout.splitlines() if u.strip()]
 
 
 def run_js(origin, js_body, timeout=90):
     """Execute `js_body` in the first usable tab of `origin`; return its value."""
     js = wrap_js(guard_origin(origin, js_body))
-    try:
-        proc = subprocess.run(["osascript", "-e", _RUN_IN_TAB, origin, js, MARKER],
-                              capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ChromeSessionError(
-            "Timed out after %ss. Narrow the time range or reduce --size." % timeout)
+    proc = _osascript(["-e", _RUN_IN_TAB, origin, js, MARKER], timeout,
+                      "Timed out after %ss. Narrow the time range or reduce --size." % timeout)
     if proc.returncode != 0:
         raise classify_error(proc.stderr)
     out = proc.stdout.strip()
@@ -88,7 +94,4 @@ def run_js(origin, js_body, timeout=90):
         raise ChromeSessionError(
             "No usable tab for %s (tab discarded or still loading? reload it). %s"
             % (origin, out.replace("NO_USABLE_TAB", "").strip()))
-    payload = json.loads(out[len(MARKER):])
-    if not payload.get("ok"):
-        raise ChromeSessionError("JavaScript error in tab: " + payload.get("error", "?"))
-    return payload["value"]
+    return parse_result(out)
