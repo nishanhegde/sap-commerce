@@ -3,8 +3,6 @@
 SAP Commerce Cloud (CCv2) skills for coding agents: Claude Code, GitHub Copilot and other agents
 that support [Agent Skills](https://agentskills.io).
 
-> **Status: pre-release (0.8.x).** Being tested; expect changes before 1.0.
->
 > Not affiliated with, endorsed by or supported by SAP. "SAP" and "SAP Commerce Cloud" are
 > trademarks of SAP SE.
 

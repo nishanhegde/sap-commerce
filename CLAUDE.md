@@ -1,6 +1,6 @@
 # sap-commerce — Claude Code plugin / Agent Skills for SAP Commerce Cloud
 
-Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. Skills, both
+Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`). Skills, both
 through the user's logged-in Chrome tab:
 **`sap-commerce-logs`** — search CCv2 logs (SAP Cloud Logging / OpenSearch Dashboards, "Kibana");
 **`sap-commerce-hac`** — FlexibleSearch in HAC (read-only) + ImpEx import / Groovy (writes, user-approved per run); **`sap-commerce-dynatrace`** — Dynatrace API v2
