@@ -194,6 +194,8 @@ Runs FlexibleSearch in the environment's HAC through your logged-in HAC tab, the
 logs skill uses the Cloud Logging tab. Open HAC in Chrome and log in
 (`https://backoffice.<…>.commerce.ondemand.com/hac` on CCv2), then ask, e.g. *"how many
 products are in the staged catalog on stage?"* or *"did the full catalog sync finish on prod?"*.
+It can also run an ImpEx import or a Groovy script for you, each run only after you approve it
+(see [ImpEx import and Groovy](#impex-import-and-groovy-writes-approved-per-run)).
 
 ```bash
 H=skills/sap-commerce-hac/scripts/hac_cli.py
@@ -204,7 +206,7 @@ python3 $H --env prod query --file query.fxs --json
 python3 $H --env prod query 'SELECT …' --dry-run                   # print the request only
 ```
 
-- **Read-only.** Only the FlexibleSearch console endpoint is called, always with
+- **`query` is read-only.** Only the FlexibleSearch console endpoint is called, always with
   `commit=false` and an empty SQL field. Before anything is sent, the CLI parses the query
   against a strict FlexibleSearch `SELECT` grammar and refuses everything else: writes, `;`,
   comments, `UNION`, `LIMIT`/`TOP`, raw database columns outside `{…}`, derived tables in
@@ -237,11 +239,35 @@ python3 $H --env stage groovy --file check.groovy           # Groovy, transactio
 python3 $H --env stage groovy --file fix.groovy --commit    # Groovy, database changes kept
 ```
 
-- **You approve every run.** The CLI opens a dialog on your screen (Cancel is the default)
-  with the environment (a production warning on prod), the mode, the script's sha256 and its
-  first 30 lines; it runs only when you click *Run*. The agent is told to show you the whole
-  script in the chat first. Without a screen (SSH) the terminal asks you to type the env name;
-  if there is neither, nothing runs. There is no flag or variable that skips the approval.
+- **You approve every run.** The agent is told to show you the whole script and the
+  environment in the chat first. Then the CLI opens a dialog on your screen, with Cancel as the
+  default button, and runs only when you click *Run*. The dialog shows:
+  - the environment and HAC URL, with a `*** PRODUCTION ***` warning when the env is named
+    prod, has a `p…` code, or the HAC hostname has a production code (`-p1-public.`), whatever
+    the config calls it;
+  - what will happen (ImpEx import, or Groovy with commit/rollback) and the ImpEx mode;
+  - the script's full sha256 (the CLI prints the same hash, so you can match it with the chat);
+  - the script: all of it when short, else the first 20 and last 10 lines; long lines are cut,
+    and control or invisible characters (bidi overrides, zero-width spaces) are shown as `\uXXXX`.
+- **Why a dialog and not a terminal prompt:** the agent runs the CLI with its own stdin, so it
+  could answer a terminal question itself; it cannot click a window on your screen. Without a
+  screen (SSH, server) the terminal asks you to type the env name; with neither, nothing runs.
+  There is no flag or environment variable that skips the approval, and every failure (dialog
+  cancelled, closed, timed out after 10 minutes, could not start) means nothing runs.
+- **Dialog per OS:**
+
+  | OS | Dialog | Needs |
+  |---|---|---|
+  | macOS | `osascript` dialog | nothing extra (live-tested) |
+  | Windows | PowerShell message box, opens on top of other windows | Windows PowerShell 5.1 (built in) and a desktop session (not tested live yet) |
+  | Linux desktop | `zenity` (GNOME) or `kdialog` (KDE) | one of them in `/usr/bin` or `/bin`, and `DISPLAY`/`WAYLAND_DISPLAY` (not tested live yet) |
+  | Linux headless / SSH | terminal prompt: type the env name | an interactive terminal; else refused |
+
+  The dialog program is started by its absolute path with a minimal environment, so a
+  different program earlier on `PATH` is never used.
+- **What it does not protect against:** an agent with unrestricted shell access could still
+  reach HAC through the browser without this CLI. The dialog guards the skill's own path; your
+  agent's tool permissions are the other half.
 - `--env` is required: a write never goes to an environment picked automatically.
 - ImpEx: `IMPORT_STRICT`, 1 thread and **code execution off** by default (`--relaxed`,
   `--max-threads N`, `--legacy-mode`, `--enable-code-execution` to change). The result is HAC's
