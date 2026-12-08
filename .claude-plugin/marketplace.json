@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "SAP Commerce Cloud (CCv2) skills for coding agents",
-    "version": "0.7.2"
+    "version": "0.7.3"
   },
   "plugins": [
     {
       "name": "sap-commerce",
       "source": "./",
       "description": "SAP Commerce Cloud (CCv2) skills for coding agents. Through your logged-in Chrome tab: read-only log search in Cloud Logging / OpenSearch Dashboards (Kibana) and read-only FlexibleSearch in HAC",
-      "version": "0.7.2"
+      "version": "0.7.3"
     }
   ]
 }

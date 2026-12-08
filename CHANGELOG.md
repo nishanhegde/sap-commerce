@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 — 2026-12-08 (pre-release)
+- `sap-commerce-hac`: the query check is now a tokenizer and parser for a strict FlexibleSearch
+  `SELECT` grammar instead of text patterns, after a third security review found more ways
+  around the pattern checks (`TRIM(FROM {secret})`, a derived table after a comma in `FROM`).
+  Anything outside the grammar is refused: e.g. `LIMIT`/`TOP`, `N'…'`, `?params`, quoted
+  identifiers, non-ASCII characters outside strings. Personal attributes in subquery select
+  lists now need `--show-personal-data`.
+
 ## 0.7.2 — 2026-12-08 (pre-release)
 - `sap-commerce-hac`: close remaining ways around the data checks (security review of 0.7.1):
   raw database columns outside `{…}` (`p_email`, `item_t0.p_x`) are refused; secret attributes

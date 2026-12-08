@@ -35,86 +35,364 @@ class CliError(Exception):
     pass
 
 
-# ---------- read-only guard ----------
+# ---------- read-only guard: a strict FlexibleSearch SELECT grammar ----------
+#
+# The query is tokenized and parsed; anything outside this grammar is refused, so text that the
+# database would read differently (comments, escapes, extra statements, raw columns, derived
+# tables, unknown functions) never reaches HAC:
+#   query  := SELECT [DISTINCT] item {, item} FROM from [WHERE expr] [GROUP BY expr {, expr}]
+#             [HAVING expr] [ORDER BY (expr | alias) [ASC|DESC] {, …}]
+#   from   := '{' Type['!'] [[AS] a] {[LEFT|RIGHT|INNER] [OUTER] JOIN Type['!'] [[AS] b] ON expr} '}'
+#   item   := expr [[AS] alias]
+#   expr   := OR / AND / NOT, comparisons, [NOT] LIKE | IN (list | subquery) | BETWEEN,
+#             IS [NOT] NULL, + - * / %, numbers, 'strings', NULL, {attribute}, (expr),
+#             '{{' query '}}', EXISTS ('{{' query '}}'), CASE … END, CAST(expr AS type),
+#             allow-listed functions
+#   {attribute} := '{' [alias '.'] name ['[' lang ']'] [':o'] '}'
+# Bare identifiers (raw columns such as p_email or item_t0.p_x) are not part of it.
 
-# Never legitimate in a read query. Checked outside string literals and {type/attribute} names.
-FORBIDDEN_WORDS = ("insert", "update", "delete", "merge", "upsert", "drop", "alter", "truncate",
-                   "create", "rename", "grant", "revoke", "exec", "execute", "call", "into",
-                   "lock", "sleep", "pg_sleep", "waitfor", "benchmark", "shutdown",
-                   # a second SELECT's columns would bypass the select-list checks
-                   "union", "intersect", "except")
-_FORBIDDEN_RE = re.compile(r"\b(%s)\b" % "|".join(FORBIDDEN_WORDS), re.I)
-_STRING_RE = re.compile(r"'(?:[^']|'')*'")
-_NAME_RE = re.compile(r"\{[^{}]*\}")
-# Text of a {type/attribute} reference: names, alias, localization [en], outer join :o, exact type !.
-_NAME_BODY_RE = re.compile(r"^[\w\s.:!\[\]]*$")
-# Allow-list: a word followed by "(" must be one of these functions or SQL keywords.
+_TOKEN_RE = re.compile(r"(?P<ws>[ \t\r\n]+)|(?P<str>'(?:[^']|'')*')|(?P<num>\d+(?:\.\d+)?)"
+                       r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)|(?P<op><>|!=|<=|>=|[=<>+\-*/%(),{}.\[\]:!])")
+KEYWORDS = {
+    "select", "from", "where", "group", "by", "having", "order", "asc", "desc", "and", "or", "not",
+    "in", "is", "null", "like", "between", "exists", "case", "when", "then", "else", "end", "as",
+    "distinct", "join", "left", "right", "inner", "outer", "on", "union", "intersect", "except",
+    "all", "any", "true", "false", "cast", "limit", "top", "offset", "fetch", "for", "into",
+}
 SAFE_FUNCTIONS = {
-    "count", "min", "max", "sum", "avg", "lower", "upper", "coalesce", "isnull", "nullif", "cast",
+    "count", "min", "max", "sum", "avg", "lower", "upper", "coalesce", "isnull", "nullif",
     "substring", "substr", "left", "right", "length", "len", "trim", "ltrim", "rtrim", "concat",
     "replace", "abs", "round", "floor", "ceiling", "ceil", "year", "month", "day", "hour", "minute",
     "datediff", "dateadd", "datepart", "getdate", "getutcdate", "now",
 }
-PAREN_KEYWORDS = {"in", "exists", "and", "or", "not", "on", "where", "having", "select", "from",
-                  "when", "then", "else", "case", "any", "all", "as", "by", "distinct", "join",
-                  "between", "like", "is"}
-# Raw database columns (p_email, item_t0.p_x) would bypass the {attribute} checks.
-_RAW_COLUMN_RE = re.compile(r"\bp_\w+|\b[A-Za-z_]\w*\s*\.\s*[A-Za-z_]\w*", re.I)
-_CALL_RE = re.compile(r"(\.)?\s*\b([A-Za-z_]\w*)\s*\(")
+PERSON_TYPE_RE = re.compile(r"^(\w*customer|\w*user|\w*employee|\w*address|principal\w*|contact\w*)$", re.I)
+_COMPARISONS = ("=", "<>", "!=", "<", ">", "<=", ">=")
 
 
-def _strip_names(code):
-    """Check every innermost {…} is a plain type/attribute reference, then blank it out."""
-    def repl(m):
-        if not _NAME_BODY_RE.match(m.group(0)[1:-1]):
-            raise CliError("Refused: %r is not a plain type/attribute reference" % m.group(0))
-        return "{}"
-    return _NAME_RE.sub(repl, code)
+def tokenize(q):
+    toks, i = [], 0
+    while i < len(q):
+        m = _TOKEN_RE.match(q, i)
+        if not m:
+            if q[i] == "'":
+                raise CliError("Refused: unbalanced quote in query")
+            raise CliError("Refused: character %r is not allowed in a query" % q[i])
+        if m.lastgroup == "op" and q[i:i + 2] in ("--", "/*"):
+            raise CliError("Refused: comments are not allowed in queries")
+        if m.lastgroup != "ws":
+            toks.append((m.lastgroup, m.group(0)))
+        i = m.end()
+    return toks
 
 
-def _select_items(code):
-    """Items of the outermost SELECT list (up to its FROM), split on top-level commas."""
-    items, cur, depth, i = [], [], 0, len("select")
-    while i < len(code):
-        c = code[i]
-        if c in "({":
-            depth += 1
-        elif c in ")}":
-            depth -= 1
-        elif depth == 0 and c == ",":
-            items.append("".join(cur))
-            cur = []
-            i += 1
-            continue
-        elif depth == 0 and re.match(r"from\b", code[i:], re.I) and not (code[i - 1].isalnum() or code[i - 1] == "_"):
-            break
-        cur.append(c)
-        i += 1
-    items.append("".join(cur))
-    return [s.strip() for s in items if s.strip()]
+class _Parser(object):
+    def __init__(self, toks):
+        self.t, self.i, self.level = toks, 0, -1
+        self.items = []       # (query level, bare {attribute} without alias, [attributes]) per select item
+        self.types = []       # every type named in a FROM
+        self.sinks = []       # attribute lists of the select items being parsed
+        self.ref_spans = set()
 
+    # -- token helpers --
+    def peek(self, k=0):
+        j = self.i + k
+        return self.t[j] if j < len(self.t) else (None, None)
 
-def _attr(ref):
-    """{p.email[en]:o} -> email"""
-    return _norm(re.sub(r"\[.*?\]|:o\b|!", "", ref).strip().rsplit(".", 1)[-1])
+    def kw(self, *words):
+        kind, text = self.peek()
+        return kind == "ident" and text.lower() in words
 
+    def take_kw(self, *words):
+        if self.kw(*words):
+            self.i += 1
+            return True
+        return False
 
-def check_selected(code, show_personal=False):
-    """Secrets are never selected; personal attributes only as a plain column, so they are masked."""
-    person = bool(PERSON_TYPES_RE.search(code))
-    for item in _select_items(code):
-        for ref in re.findall(r"\{([^{}]*)\}", item):
-            a = _attr(ref)
-            if any(p in a for p in SECRET_PARTS):
-                raise CliError("Refused: selecting '%s' (secrets are never read)" % ref.strip())
-            personal = a in PERSONAL_COLUMNS or (person and a in PERSON_NAME_COLUMNS)
-            if personal and not show_personal and not re.match(r"^\{[^{}]*\}$", item):
-                raise CliError("Refused: personal attribute '%s' only as a plain column (it is then "
-                               "hidden), not in an expression or with an alias" % ref.strip())
+    def expect_kw(self, word):
+        if not self.take_kw(word):
+            self.fail("expected %s" % word.upper())
+
+    def op(self, *ops, **kw):
+        kind, text = self.peek(kw.get("k", 0))
+        return kind == "op" and text in ops
+
+    def take_op(self, o):
+        if self.op(o):
+            self.i += 1
+            return True
+        return False
+
+    def expect_op(self, o):
+        if not self.take_op(o):
+            self.fail("expected '%s'" % o)
+
+    def fail(self, why):
+        text = self.peek()[1]
+        raise CliError("Refused: %s at %s (only a plain FlexibleSearch SELECT is allowed)"
+                       % (why, repr(text) if text is not None else "end of query"))
+
+    def name(self):
+        """Any identifier: type codes and attribute names may be words like Order or order."""
+        kind, text = self.peek()
+        if kind != "ident":
+            self.fail("expected a name")
+        self.i += 1
+        return text
+
+    def alias(self):
+        kind, text = self.peek()
+        if kind != "ident" or text.lower() in KEYWORDS:
+            self.fail("expected an alias")
+        self.i += 1
+        return text
+
+    def at_alias(self):
+        kind, text = self.peek()
+        return kind == "ident" and text.lower() not in KEYWORDS
+
+    def at_subquery(self):
+        return self.op("{") and self.op("{", k=1)
+
+    # -- grammar --
+    def query(self):
+        self.level += 1
+        if not self.take_kw("select"):
+            if self.level == 0:
+                raise CliError("Refused: only SELECT queries are allowed (read-only tool)")
+            self.fail("expected SELECT")
+        self.take_kw("distinct")
+        aliases = set()
+        while True:
+            self.select_item(aliases)
+            if not self.take_op(","):
+                break
+        self.expect_kw("from")
+        self.from_block()
+        if self.take_kw("where"):
+            self.expr()
+        if self.take_kw("group"):
+            self.expect_kw("by")
+            self.expr_list()
+        if self.take_kw("having"):
+            self.expr()
+        if self.take_kw("order"):
+            self.expect_kw("by")
+            while True:
+                kind, text = self.peek()
+                if kind == "ident" and text.lower() in aliases and not self.op("(", k=1):
+                    self.i += 1
+                else:
+                    self.expr()
+                self.take_kw("asc", "desc")
+                if not self.take_op(","):
+                    break
+        self.level -= 1
+
+    def select_item(self, aliases):
+        start = self.i
+        self.sinks.append([])
+        self.expr()
+        attrs = self.sinks.pop()
+        bare = (start, self.i) in self.ref_spans
+        if self.take_kw("as") or self.at_alias():
+            aliases.add(self.alias().lower())
+            bare = False
+        self.items.append((self.level, bare, attrs))
+
+    def from_block(self):
+        if self.at_subquery() or not self.take_op("{"):
+            self.fail("FROM must name a {Type} (no derived tables)")
+        self.type_spec()
+        while True:
+            if self.take_kw("left", "right", "inner"):
+                self.take_kw("outer")
+                self.expect_kw("join")
+            elif not self.take_kw("join"):
+                break
+            self.type_spec()
+            self.expect_kw("on")
+            self.expr()
+        self.expect_op("}")
+
+    def type_spec(self):
+        self.types.append(self.name())
+        self.take_op("!")
+        if self.take_kw("as") or self.at_alias():
+            self.alias()
+
+    def subquery(self):
+        self.expect_op("{")
+        self.expect_op("{")
+        self.query()
+        self.expect_op("}")
+        self.expect_op("}")
+
+    def ref(self):
+        start = self.i
+        self.expect_op("{")
+        parts = [self.name()]
+        if self.take_op("."):
+            parts.append(self.name())
+        if self.take_op("["):
+            self.name()
+            self.expect_op("]")
+        if self.take_op(":") and self.name().lower() != "o":
+            self.fail("only the :o modifier is allowed")
+        self.expect_op("}")
+        attr = _norm(parts[-1])
+        if any(p in attr for p in SECRET_PARTS):
+            raise CliError("Refused: '%s' (secrets are never read, not even in a condition)" % ".".join(parts))
+        for sink in self.sinks:
+            sink.append(attr)
+        self.ref_spans.add((start, self.i))
+
+    def expr_list(self):
+        self.expr()
+        while self.take_op(","):
+            self.expr()
+
+    def expr(self):
+        self.and_()
+        while self.take_kw("or"):
+            self.and_()
+
+    def and_(self):
+        self.not_()
+        while self.take_kw("and"):
+            self.not_()
+
+    def not_(self):
+        if self.take_kw("not"):
+            self.not_()
+        else:
+            self.predicate()
+
+    def predicate(self):
+        self.sum_()
+        if self.op(*_COMPARISONS):
+            self.i += 1
+            self.sum_()
+            return
+        neg = self.take_kw("not")
+        if self.take_kw("like"):
+            self.sum_()
+        elif self.take_kw("between"):
+            self.sum_()
+            self.expect_kw("and")
+            self.sum_()
+        elif self.take_kw("in"):
+            self.expect_op("(")
+            if self.at_subquery():
+                self.subquery()
+            else:
+                self.expr_list()
+            self.expect_op(")")
+        elif neg:
+            self.fail("expected LIKE, IN or BETWEEN")
+        elif self.take_kw("is"):
+            self.take_kw("not")
+            self.expect_kw("null")
+
+    def sum_(self):
+        self.term()
+        while self.op("+", "-"):
+            self.i += 1
+            self.term()
+
+    def term(self):
+        self.unary()
+        while self.op("*", "/", "%"):
+            self.i += 1
+            self.unary()
+
+    def unary(self):
+        if self.take_op("-"):
+            self.unary()
+        else:
+            self.primary()
+
+    def primary(self):
+        kind, text = self.peek()
+        if kind in ("num", "str"):
+            self.i += 1
+        elif self.at_subquery():
+            self.subquery()
+        elif self.op("{"):
+            self.ref()
+        elif self.take_op("("):
+            if self.at_subquery():
+                self.subquery()
+            else:
+                self.expr()
+            self.expect_op(")")
+        elif kind == "ident":
+            self.word(text)
+        else:
+            self.fail("unexpected token")
+
+    def word(self, text):
+        w = text.lower()
+        if w in ("null", "true", "false"):
+            self.i += 1
+        elif w == "exists":
+            self.i += 1
+            self.expect_op("(")
+            if not self.at_subquery():
+                self.fail("EXISTS needs a {{subquery}}")
+            self.subquery()
+            self.expect_op(")")
+        elif w == "case":
+            self.i += 1
+            if not self.kw("when"):
+                self.expr()
+            if not self.kw("when"):
+                self.fail("expected WHEN")
+            while self.take_kw("when"):
+                self.expr()
+                self.expect_kw("then")
+                self.expr()
+            if self.take_kw("else"):
+                self.expr()
+            self.expect_kw("end")
+        elif w == "cast":
+            self.i += 1
+            self.expect_op("(")
+            self.expr()
+            self.expect_kw("as")
+            self.alias()
+            if self.take_op("("):
+                self.number()
+                if self.take_op(","):
+                    self.number()
+                self.expect_op(")")
+            self.expect_op(")")
+        elif self.op("(", k=1):
+            if w not in SAFE_FUNCTIONS:
+                raise CliError("Refused: function '%s' is not on the read-only allow-list" % text)
+            self.i += 2
+            if not self.take_op(")"):
+                if not (w == "count" and self.take_op("*")):
+                    self.take_kw("distinct")
+                    self.expr_list()
+                self.expect_op(")")
+        elif w in KEYWORDS:
+            self.fail("unexpected keyword")
+        else:
+            raise CliError("Refused: raw column %r; reference attributes as {attribute}" % text)
+
+    def number(self):
+        if self.peek()[0] != "num":
+            self.fail("expected a number")
+        self.i += 1
 
 
 def check_query(query, show_personal=False):
-    """Allow a single FlexibleSearch SELECT; refuse anything that could write or hide a statement."""
+    """Allow a single FlexibleSearch SELECT (see the grammar above); refuse everything else.
+
+    Secret attributes are refused anywhere. Personal attributes may be selected only as a plain
+    {attribute} column of the main SELECT, so the result masking sees them; elsewhere in a select
+    list (alias, expression, subquery) only with show_personal. Conditions may use them.
+    """
     q = (query or "").strip()
     if not q:
         raise CliError("Empty query")
@@ -122,36 +400,17 @@ def check_query(query, show_personal=False):
         raise CliError("Query longer than %d characters" % MAX_QUERY)
     if "\\" in q:
         raise CliError("Refused: backslash in query (string escapes differ between databases)")
-    code = _STRING_RE.sub(" _str_ ", q)
-    if "'" in code:
-        raise CliError("Refused: unbalanced quote in query")
-    if not re.match(r"select\b", code, re.I):
-        raise CliError("Refused: only SELECT queries are allowed (read-only tool)")
-    if ";" in code:
-        raise CliError("Refused: ';' (one statement only)")
-    if "--" in code or "/*" in code or "#" in code:
-        raise CliError("Refused: comments are not allowed in queries")
-    plain = _strip_names(code)
-    for ch in '"`[]@$':
-        if ch in plain:
-            raise CliError("Refused: %r outside {…} (quoted identifiers and variables are not allowed)" % ch)
-    m = _FORBIDDEN_RE.search(plain)
-    if m:
-        raise CliError("Refused: '%s' is not allowed in a read-only query" % m.group(1))
-    for dot, word in _CALL_RE.findall(plain):
-        w = word.lower()
-        if dot or (w not in SAFE_FUNCTIONS and w not in PAREN_KEYWORDS):
-            raise CliError("Refused: function '%s' is not on the read-only allow-list" % word)
-    m = _RAW_COLUMN_RE.search(plain)
-    if m:
-        raise CliError("Refused: raw column %r; reference attributes as {attribute}" % m.group(0))
-    for m in re.finditer(r"\bfrom\b\s*(.?)", plain, re.I):
-        if m.group(1) != "{":
-            raise CliError("Refused: FROM must name a {Type} (no derived tables)")
-    for m in re.finditer(r"(\bfrom\s*)?\{([^{}]*)\}", code, re.I):
-        if not m.group(1) and any(p in _attr(m.group(2)) for p in SECRET_PARTS):
-            raise CliError("Refused: '%s' (secrets are never read, not even in a condition)" % m.group(2).strip())
-    check_selected(code, show_personal)
+    p = _Parser(tokenize(q))
+    p.query()
+    if p.peek()[0] is not None:
+        p.fail("unexpected text after the query")
+    person = any(PERSON_TYPE_RE.match(t) for t in p.types)
+    for level, bare, attrs in p.items:
+        personal = [a for a in attrs if a in PERSONAL_COLUMNS or (person and a in PERSON_NAME_COLUMNS)]
+        if personal and not show_personal and not (level == 0 and bare):
+            raise CliError("Refused: personal attribute '%s' only as a plain column of the main SELECT "
+                           "(it is then hidden), not in an expression, subquery or with an alias"
+                           % personal[0])
     return q
 
 

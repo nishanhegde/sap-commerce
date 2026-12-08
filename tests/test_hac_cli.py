@@ -88,7 +88,11 @@ class QueryGuardTest(unittest.TestCase):
         for q, msg in [("SELECT item_t0.p_encodedpassword AS x FROM {User}", "raw column"),
                        ("SELECT p_email FROM {Customer}", "raw column"),
                        ("SELECT {pk} FROM {Product} UNION SELECT {email} AS code FROM {Customer}", "UNION"),
-                       ("SELECT x FROM ({{ SELECT {email} AS x FROM {Customer} }}) t", "FROM must"),
+                       ("SELECT {pk} FROM ({{ SELECT {email} AS x FROM {Customer} }}) t", "FROM must"),
+                       ("SELECT {pk} FROM {Product}, ({{ SELECT {email} AS x FROM {Customer} }}) t", "after the query"),
+                       ("SELECT TRIM(FROM {encodedPassword}) FROM {User}", "Refused"),
+                       ("SELECT SUBSTRING({encodedPassword} FROM 1) FROM {User}", "secrets"),
+                       ("SELECT {pk} FROM {Product AS p JOIN ({{ SELECT {email} FROM {Customer} }}) c ON 1 = 1}", "Refused"),
                        ("SELECT {pk} FROM {User} WHERE {encodedPassword} LIKE 'a%'", "secrets"),
                        ("SELECT {pk} FROM {Product} WHERE {pk} IN ({{ SELECT {u.pk} FROM {User AS u} "
                         "WHERE {u.passwordAnswer} = 'x' }})", "secrets")]:
@@ -96,10 +100,31 @@ class QueryGuardTest(unittest.TestCase):
                 h.check_query(q, show_personal=True)
         h.check_query("SELECT COUNT({pk}) FROM {OAuthAccessToken}")  # type names may contain "token"
 
+    def test_grammar_accepts_common_forms(self):
+        for q in ["SELECT DISTINCT {p.code} FROM {Product AS p} WHERE {p.code} NOT LIKE 'x%' ORDER BY {p.code} ASC",
+                  "SELECT {e.order}, {o.code} FROM {OrderEntry AS e LEFT OUTER JOIN Order AS o ON {e.order} = {o.pk}}",
+                  "SELECT {p.name[en]}, {c.code:o} FROM {Product AS p LEFT JOIN Category AS c ON {p.pk} = {c.pk}}",
+                  "SELECT COUNT(*), {cv.version} AS v FROM {CatalogVersion AS cv} GROUP BY {cv.version} "
+                  "HAVING COUNT(*) > 1 ORDER BY v DESC",
+                  "SELECT CASE WHEN {stock} > 0 THEN 'yes' ELSE 'no' END FROM {StockLevel} WHERE {stock} BETWEEN 1 AND 5",
+                  "SELECT CAST({pk} AS VARCHAR(20)) FROM {Product} WHERE {code} IS NOT NULL AND NOT {code} = 'x'",
+                  "SELECT {pk} FROM {Product} WHERE {modifiedtime} > '2026-01-01' AND ({a} = -1 OR {b} IN (1, 2))"]:
+            h.check_query(q)
+
+    def test_grammar_refuses_outside_forms(self):
+        for q in ["SELECT {pk} FROM {Product} LIMIT 5", "SELECT TOP 5 {pk} FROM {Product}",
+                  "SELECT {pk} FROM {Product} WHERE {x} = N'a'", 'SELECT "pk" FROM {Product}',
+                  "SELECT {pk} FROM {Product} WHERE {x} = ?param", "SELECT {pk} FROM {Product} -- x",
+                  "SELECT {p.a.b} FROM {Product}", "SELECT {pk} FROM {Product AS select}",
+                  "SELECT {pk} FROM {Product} WHERE EXISTS (SELECT 1)", "SELECT {pk}, FROM {Product}",
+                  "SELECT {pk}\u00a0FROM {Product}"]:
+            with self.assertRaises(h.CliError, msg=q):
+                h.check_query(q)
+
     def test_skill_recipes_pass(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-hac", "SKILL.md")
         with open(path) as f:
-            recipes = [m for m in __import__("re").findall(r"`(SELECT [^`]+)`", f.read())]
+            recipes = [m for m in __import__("re").findall(r"`(SELECT [^`]+)`", f.read()) if "…" not in m]
         self.assertGreater(len(recipes), 5)
         for q in recipes:
             h.check_query(q.replace("<code>", "1").replace("<part>", "x"))

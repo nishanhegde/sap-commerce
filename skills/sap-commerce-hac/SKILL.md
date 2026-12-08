@@ -15,10 +15,12 @@ On Windows the interpreter is usually `python` or `py -3` instead of `python3`.
 
 Runs inside the user's open Chrome tab of the environment's HAC
 (`https://backoffice.<…>.commerce.ondemand.com/hac` on CCv2), so their HAC login authenticates it.
-Only the FlexibleSearch console is used: one `SELECT`, `commit=false`, rows capped. Queries
-that could write (INSERT, UPDATE, DELETE, DDL, `;`, comments, functions not on its allow-list,
-…) are refused by the CLI, as are raw database columns outside `{…}`, `UNION` and derived
-tables in `FROM`. Password/token attributes cannot be used at all; personal attributes only as a
+Only the FlexibleSearch console is used: one `SELECT`, `commit=false`, rows capped. The CLI
+parses the query and accepts only plain FlexibleSearch: `SELECT … FROM {Type …} [WHERE] [GROUP
+BY] [HAVING] [ORDER BY]` with `{attribute}` references, `{{subqueries}}` in conditions, CASE,
+CAST and common functions (COUNT, MIN, MAX, SUM, AVG, LOWER, UPPER, COALESCE, SUBSTRING,
+date functions …). Not accepted: writes, `;`, comments, `UNION`, `LIMIT`/`TOP` (use
+`--max-rows`), raw database columns outside `{…}`, derived tables in `FROM`, `?params`. Password/token attributes cannot be used at all; personal attributes only as a
 plain `{attr}` column (no alias or expression), so they are hidden.
 
 **Browser.** On macOS it uses the user's normal Chrome (AppleScript). On Linux and Windows (or

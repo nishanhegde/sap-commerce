@@ -205,12 +205,12 @@ python3 $H --env prod query 'SELECT …' --dry-run                   # print the
 ```
 
 - **Read-only.** Only the FlexibleSearch console endpoint is called, always with
-  `commit=false` and an empty SQL field. The query must be one `SELECT`: `;`, comments,
-  `INSERT`/`UPDATE`/`DELETE`/DDL keywords, `INTO`, `FOR UPDATE` and similar are refused before
-  anything is sent (string literals and `{type/attribute}` names are not checked, so
-  `WHERE {code} = 'delete'` is fine). Function calls must be on an allow-list (aggregates,
-  string and date functions); backslashes, quoted identifiers, `@` variables, raw database
-  columns outside `{…}`, `UNION` and derived tables in `FROM` are refused.
+  `commit=false` and an empty SQL field. Before anything is sent, the CLI parses the query
+  against a strict FlexibleSearch `SELECT` grammar and refuses everything else: writes, `;`,
+  comments, `UNION`, `LIMIT`/`TOP`, raw database columns outside `{…}`, derived tables in
+  `FROM`, functions off an allow-list (aggregates, string and date functions), backslashes,
+  quoted identifiers, `?params`. Text inside string literals is data, so
+  `WHERE {code} = 'delete'` is fine.
   Rows: `--max-rows`, default 100, max 1000.
 - **Personal data hidden:** columns such as email, first/last name, phone, street, postal code,
   IBAN and card numbers show `<hidden>`, and email addresses in any cell show `<email>`.
