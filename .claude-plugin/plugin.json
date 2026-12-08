@@ -1,11 +1,11 @@
 {
   "name": "sap-commerce",
-  "version": "0.6.0",
-  "description": "SAP Commerce Cloud (CCv2) skills for coding agents. logs: read-only log search in Cloud Logging / OpenSearch Dashboards (Kibana) through your logged-in Chrome tab",
+  "version": "0.7.0",
+  "description": "SAP Commerce Cloud (CCv2) skills for coding agents. Through your logged-in Chrome tab: read-only log search in Cloud Logging / OpenSearch Dashboards (Kibana) and read-only FlexibleSearch in HAC",
   "author": {
     "name": "Nishan Hegde"
   },
   "skills": "./skills/",
   "license": "MIT",
-  "keywords": ["sap-commerce", "hybris", "ccv2", "kibana", "opensearch", "cloud-logging", "logs"]
+  "keywords": ["sap-commerce", "hybris", "ccv2", "kibana", "opensearch", "cloud-logging", "logs", "hac", "flexiblesearch"]
 }

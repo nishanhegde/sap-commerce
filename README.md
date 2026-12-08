@@ -3,17 +3,19 @@
 SAP Commerce Cloud (CCv2) skills for coding agents: Claude Code, GitHub Copilot and other agents
 that support [Agent Skills](https://agentskills.io).
 
-> **Status: pre-release (0.5.x).** Being tested; expect changes before 1.0.
+> **Status: pre-release (0.7.x).** Being tested; expect changes before 1.0.
 >
 > Not affiliated with, endorsed by or supported by SAP. "SAP" and "SAP Commerce Cloud" are
 > trademarks of SAP SE.
 
 | Skill | What it does |
 |---|---|
-| `logs` | Read-only search of CCv2 logs in SAP Cloud Logging / OpenSearch Dashboards ("Kibana"), for any project and environment |
+| `sap-commerce-logs` | Read-only search of CCv2 logs in SAP Cloud Logging / OpenSearch Dashboards ("Kibana"), for any project and environment |
+| `sap-commerce-hac` | Read-only FlexibleSearch in HAC (the Administration Console): one `SELECT`, never committed, personal data hidden. See [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac) |
 
 Ask things like *"top errors on prod in the last hour"*, *"show stack traces from our code on
-stage"*, *"did the cronjob run tonight?"* or *"which build is deployed on stage?"*.
+stage"*, *"did the cronjob run tonight?"*, *"which build is deployed on stage?"* or
+*"is product 12345 in the online catalog on prod?"*.
 
 ## How it works
 
@@ -54,6 +56,9 @@ the tab you pick decides the environment. The CLI never guesses between environm
   nothing more. No credentials are read or stored.
 - **No telemetry.** Nothing leaves your machine except the queries to your own logging instance.
 - Logs can contain personal data. The skill tells the agent to quote only what an answer needs.
+- **HAC:** FlexibleSearch only (no SQL console, Groovy scripting or ImpEx), `commit=false`,
+  queries that are not a single plain `SELECT` refused, rows capped, personal data hidden.
+  Details in [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac).
 
 ## Requirements
 
@@ -100,7 +105,7 @@ the install script:
 ```bash
 git clone https://github.com/nishanhegde/sap-commerce.git ~/src/sap-commerce
 cd ~/src/sap-commerce
-./install.sh --target copilot                      # personal: ~/.copilot/skills/sap-commerce-logs, every project
+./install.sh --target copilot                      # personal: ~/.copilot/skills/sap-commerce-*, every project
 ./install.sh --dest /path/to/repo/.github/skills   # or: one repository only (--copy to commit it)
 ```
 
@@ -119,10 +124,10 @@ On Linux and Windows there is no such prompt; instead start the debug browser on
 
 - **VS Code:** open Copilot Chat in **Agent** mode (skills are not used in Ask or Edit mode) and
   ask, e.g. *"top errors on prod in the last hour"*. Copilot picks the skill from its
-  description; to call it explicitly, type `/logs` in the chat. Reload the window
+  description; to call it explicitly, type `/sap-commerce-logs` (or `/sap-commerce-hac`) in the chat. Reload the window
   (*Developer: Reload Window*) after installing so the skill is discovered.
 - **Copilot CLI:** start `copilot` in your project and ask the same way. `/skills list` shows
-  whether `logs` was found; `/skills reload` picks it up without restarting.
+  whether the skills were found; `/skills reload` picks it up without restarting.
 - The skill runs `python3 <skill-dir>/scripts/kibana_cli.py …` in the terminal. Copilot asks
   before each terminal command; approve it, or allow `python3` for the session. The
   `allowed-tools` line in `SKILL.md` is a Claude Code feature and is ignored by Copilot.
@@ -178,10 +183,46 @@ Chrome is looked up as `google-chrome`, `google-chrome-stable`, `chromium`,
 (`Google\Chrome`, `Chromium`, `Microsoft\Edge`) on Windows.
 
 `install.sh` is a bash script; on Windows copy `skills/sap-commerce-logs` into your agent's skills folder
-instead (e.g. `%USERPROFILE%\.copilot\skills\logs`), or run it from Git Bash / WSL with `--copy`.
+instead (e.g. `%USERPROFILE%\.copilot\skills\sap-commerce-logs`), or run it from Git Bash / WSL with `--copy`.
 
 Status: tested against a real Chrome (macOS, CDP transport) and offline in CI on Linux and
 Windows; not yet tried against a live Cloud Logging instance from a Linux or Windows machine.
+
+## HAC FlexibleSearch (sap-commerce-hac)
+
+Runs FlexibleSearch in the environment's HAC through your logged-in HAC tab, the same way the
+logs skill uses the Cloud Logging tab. Open HAC in Chrome and log in
+(`https://backoffice.<…>.commerce.ondemand.com/hac` on CCv2), then ask, e.g. *"how many
+products are in the staged catalog on stage?"* or *"did the full catalog sync finish on prod?"*.
+
+```bash
+H=skills/sap-commerce-hac/scripts/hac_cli.py
+python3 $H tabs                                                    # open HACs with PROJECT/ENV labels
+python3 $H --env prod query 'SELECT COUNT({pk}) FROM {Product}'
+python3 $H --env stage query "SELECT {code}, {name} FROM {Product} WHERE {code} = '123'" --max-rows 5
+python3 $H --env prod query --file query.fxs --json
+python3 $H --env prod query 'SELECT …' --dry-run                   # print the request only
+```
+
+- **Read-only.** Only the FlexibleSearch console endpoint is called, always with
+  `commit=false` and an empty SQL field. The query must be one `SELECT`: `;`, comments,
+  `INSERT`/`UPDATE`/`DELETE`/DDL keywords, `INTO`, `FOR UPDATE` and similar are refused before
+  anything is sent (string literals and `{type/attribute}` names are not checked, so
+  `WHERE {code} = 'delete'` is fine). Rows: `--max-rows`, default 100, max 1000.
+- **Personal data hidden:** columns such as email, first/last name, phone, street, postal code,
+  IBAN and card numbers show `<hidden>`, and email addresses in any cell show `<email>`.
+  `--show-personal-data` turns that off (the skill tells the agent to use it only when you ask);
+  passwords, tokens and secrets stay hidden regardless.
+- **Login:** your HAC session. When it has expired, the CLI says so; log in again in the tab.
+  Every query runs as your HAC user and appears in HAC's own logs.
+- **Environments:** add `hac` per environment in the config (below), or leave it out: open HAC
+  tabs on `*.commerce.ondemand.com/hac` are then labelled from the env code in the hostname
+  (`-p1-public.` → prod). A repo config file may only name HAC hosts under
+  `*.commerce.ondemand.com`; put a custom domain in your user file.
+- The search runs as HAC's *user* `admin` by default (`--as-user` to change), like the HAC page.
+- Linux/Windows: `hac_cli.py chrome` opens the configured HAC URLs in the debug browser (the same
+  one the logs skill uses).
+- Status: live-tested on macOS (AppleScript) against a CCv2 stage HAC on a custom domain.
 
 ## Configuration (optional)
 
@@ -206,7 +247,8 @@ Repo file (one project). See [`skills/sap-commerce-logs/examples/sap-commerce.js
   "notes": "Optional project rules shown to the agent.",
   "envs": {
     "prod":  { "code": "p1", "logs": "https://dashboards-sf-<uuid>....hana.ondemand.com" },
-    "stage": { "code": "s1", "logs": "https://dashboards-sf-<uuid>....hana.ondemand.com" },
+    "stage": { "code": "s1", "logs": "https://dashboards-sf-<uuid>....hana.ondemand.com",
+               "hac":  "https://backoffice.<…>.commerce.ondemand.com/hac" },
     "uat":   { "code": "q1" }
   }
 }
@@ -224,6 +266,8 @@ User file (several projects):
 ```
 
 - **`logs`** is the env's Cloud Logging dashboard URL. `url` is accepted as an older name for it.
+- **`hac`** is the env's HAC base URL (used by `sap-commerce-hac`). From a repo file only
+  `*.commerce.ondemand.com` hosts are accepted; custom domains go in the user file.
 - **Project selection:** `--project`, else the repo file's project, else the longest matching
   `paths` entry for the working dir, else the only configured project.
 - **Environment:** `--env` takes a name or a code (`prod`, `p1`). When several environments are
@@ -267,7 +311,7 @@ Every result starts with `# PROJECT=… ENV=… (code)`.
 | `--tab-match S` | hostname substring that marks a logging tab (default `cloud.logs.services`, or `$KIBANA_TAB_MATCH`). Only https tabs under `*.hana.ondemand.com` are ever used |
 | `--timeout N` | seconds per request (default 90) |
 | `--browser B` | `auto` (default), `applescript` (macOS) or `cdp` (any OS); or `$SAP_COMMERCE_BROWSER` |
-| `--cdp-port N` | fixed DevTools port for `cdp` (or `$SAP_COMMERCE_CDP_PORT`); default: the logs browser's own random port |
+| `--cdp-port N` | fixed DevTools port for `cdp` (or `$SAP_COMMERCE_CDP_PORT`); default: the debug browser's own random port |
 
 **Commands**
 
@@ -303,7 +347,7 @@ Repeat or comma-separate a flag for OR; different flags combine with AND.
 | *Several projects configured* | Pass `--project`, or add `paths` to the projects in your user config |
 | *logs URL … is not an https URL under .hana.ondemand.com* | Fix that env's `logs` URL in the config file named in the message |
 | A tab shows as *(other project / not configured)* | Its URL is not in the active project's config; add it as the env's `logs` URL |
-| *No logs browser running for profile …* | Linux/Windows or `--browser cdp`: run `kibana_cli.py chrome`, log in in that window |
+| *No debug browser running for profile …* | Linux/Windows or `--browser cdp`: run `kibana_cli.py chrome`, log in in that window |
 | *Port N is already used by another program* | Leave out `--cdp-port` / `$SAP_COMMERCE_CDP_PORT` (random port), or pick a free one |
 | *DevTools did not come up* after `chrome` | A Chrome using the same profile is already open without remote debugging: close it and run `chrome` again |
 | *osascript not found* | Not on macOS: pass `--browser cdp` or set `SAP_COMMERCE_BROWSER=cdp` |

@@ -19,7 +19,7 @@ Only search/list endpoints are allowed; anything that could write is refused.
 
 **Browser.** On macOS it uses the user's normal Chrome (AppleScript). On Linux and Windows (or
 with `--browser cdp` / `SAP_COMMERCE_BROWSER=cdp`) it uses a separate Chrome window started
-with remote debugging: if `tabs` says *No logs browser running*, run `chrome` (opens the
+with remote debugging: if `tabs` says *No debug browser running*, run `chrome` (opens the
 project's configured dashboards in that window) and ask the user to log in there once.
 
 ## Start here
@@ -93,5 +93,5 @@ The older names `.claude/sap-commerce-kibana-logs.json` and
 - *Several environments are open* → pass `--env`. *Several projects configured* → pass `--project`.
 - *Timed out* → narrow the time range or filters (or raise `--timeout`).
 - *Several tabs match env* → pass `--tab <URL substring>`.
-- *No logs browser running* / *No Chrome with remote debugging* → run `chrome`, then ask the user to log in in that window.
+- *No debug browser running* / *No Chrome with remote debugging* → run `chrome`, then ask the user to log in in that window.
 - *osascript not found* → not macOS: pass `--browser cdp` (or set `SAP_COMMERCE_BROWSER=cdp`).

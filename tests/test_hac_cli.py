@@ -1,0 +1,217 @@
+"""Offline tests for the HAC FlexibleSearch skill (no Chrome needed)."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-hac", "scripts"))
+
+import hac_cli as h  # noqa: E402
+import config as projcfg  # noqa: E402
+
+PROD = "https://backoffice.c1abc-acme-p1-public.model-t.cc.commerce.ondemand.com"
+STAGE = "https://backoffice.c1abc-acme-s1-public.model-t.cc.commerce.ondemand.com"
+
+
+def parse(*argv):
+    return h.build_parser().parse_args(list(argv))
+
+
+class QueryGuardTest(unittest.TestCase):
+    def test_allowed(self):
+        for q in ["SELECT {pk} FROM {Product}",
+                  "  select count({pk}) from {Order} where {code} = 'x'",
+                  "SELECT {p.code} FROM {Product AS p JOIN CatalogVersion AS cv ON {p.catalogVersion} = {cv.pk}}",
+                  "SELECT {code} FROM {Product} WHERE {code} = 'delete; drop -- it'",
+                  "SELECT {pk} FROM {Product} WHERE {pk} IN ({{ SELECT {pk} FROM {Product!} }})",
+                  "SELECT {code} FROM {Product} WHERE {name} = 'it''s'",
+                  "SELECT {p.updated}, {p.created} FROM {Product AS p}"]:
+            self.assertEqual(h.check_query(q), q.strip())
+
+    def test_refused(self):
+        for q in ["", "UPDATE {Product} SET {code}='x'",
+                  "DELETE FROM {Product}",
+                  "SELECT {pk} FROM {Product}; DELETE FROM products",
+                  "SELECT {pk} FROM {Product} -- hidden",
+                  "SELECT {pk} FROM {Product} /* x */",
+                  "SELECT {pk} INTO newtable FROM {Product}",
+                  "SELECT {pk} FROM {Product} FOR UPDATE",
+                  "SELECT {pk} FROM {Product} WHERE {code} = 'x",
+                  "WITH x AS (SELECT 1) SELECT * FROM x",
+                  "SELECT {pk} FROM {Product} WHERE {pk} IN ({{ DELETE FROM {Product} }})",
+                  "SELECT SLEEP(10)",
+                  "select\x00 1; drop table x"]:
+            with self.assertRaises(h.CliError, msg=q):
+                h.check_query(q)
+
+    def test_form_never_commits(self):
+        f = h.build_form("SELECT {pk} FROM {Product}", 10, "admin", "en")
+        self.assertEqual((f["commit"], f["sqlQuery"], f["maxCount"]), ("false", "", "10"))
+        for n in (0, h.MAX_ROWS + 1):
+            with self.assertRaises(h.CliError):
+                h.build_form("SELECT {pk} FROM {Product}", n, "admin", "en")
+        with self.assertRaises(h.CliError):
+            h.build_js("/hac", dict(f, commit="true"))
+        with self.assertRaises(h.CliError):
+            h.build_js("/hac", dict(f, sqlQuery="DELETE FROM x"))
+        with self.assertRaises(h.CliError):
+            h.build_js("/hac", dict(f, flexibleSearchQuery="DELETE FROM {Product}"))
+
+    def test_js_embeds_path_and_form(self):
+        js = h.build_js("/hac", h.build_form("SELECT {pk} FROM {Product} WHERE {code}='a\"b'", 5, "admin", "en"))
+        self.assertIn('var base="/hac";', js)
+        self.assertIn("commit=false", js)
+        self.assertIn('/console/flexsearch/execute', js)
+
+
+class MaskTest(unittest.TestCase):
+    def test_columns_and_emails(self):
+        headers = ["p_code", "p_email", "P_FIRSTNAME", "p_encodedpassword", "p_description", "{c.phone1}"]
+        rows = [["A1", "x@y.com", "Ann", "hash", "mail me at a.b@c.de", "123"],
+                ["A2", None, "", "h", "plain", None]]
+        out, hidden = h.mask(headers, rows)
+        self.assertEqual(out[0], ["A1", "<hidden>", "<hidden>", "<hidden>", "mail me at <email>", "<hidden>"])
+        self.assertEqual(out[1], ["A2", None, "", "<hidden>", "plain", None])
+        self.assertEqual(hidden, ["p_email", "P_FIRSTNAME", "p_encodedpassword", "{c.phone1}"])
+
+    def test_show_personal_keeps_secrets_hidden(self):
+        out, hidden = h.mask(["p_email", "p_token", "p_x"], [["x@y.com", "t", "a@b.cd"]], show_personal=True)
+        self.assertEqual(out, [["x@y.com", "<hidden>", "a@b.cd"]])
+        self.assertEqual(hidden, ["p_token"])
+
+    def test_person_types_hide_name(self):
+        for q in ["SELECT {name} FROM {Customer}", "SELECT {c.name} FROM {B2BCustomer AS c}",
+                  "SELECT {a.town} FROM {Address AS a}",
+                  "SELECT {o.code}, {u.name} FROM {Order AS o JOIN User AS u ON {o.user} = {u.pk}}"]:
+            out, hidden = h.mask(["p_name"], [["Ann Smith"]], query=q)
+            self.assertEqual((out, hidden), ([["<hidden>"]], ["p_name"]), q)
+        out, _ = h.mask(["p_name"], [["Bread"]], query="SELECT {name} FROM {Product}")
+        self.assertEqual(out, [["Bread"]])
+
+    def test_product_name_not_hidden(self):
+        self.assertFalse(h.is_personal_column("p_name"))
+        self.assertFalse(h.is_personal_column("p_code"))
+
+    def test_format(self):
+        args = parse("query", "SELECT 1", "--max-rows", "2")
+        args.env_desc = "ENV=prod (p1)"
+        data = {"headers": ["p_code", "p_email"], "resultList": [["a\tb", "x@y.com"], ["c", None]],
+                "resultCount": 2, "executionTime": 7}
+        lines = h.format_result(data, args)
+        self.assertEqual(lines[0], "# ENV=prod (p1)  rows=2 (max 2)  time=7ms")
+        self.assertIn("personal data hidden in: p_email", lines[1])
+        self.assertIn("cut at --max-rows", lines[2])
+        self.assertEqual(lines[3:], ["p_code\tp_email", "a b\t<hidden>", "c\t"])
+
+    def test_unnamed_column(self):
+        args = parse("query", "SELECT COUNT({pk}) FROM {Product}")
+        lines = h.format_result({"headers": [""], "resultList": [["5"]], "resultCount": 1}, args)
+        self.assertEqual(lines[-2:], ["col1", "5"])
+
+
+class ExecuteTest(unittest.TestCase):
+    form = h.build_form("SELECT {pk} FROM {Product}", 5, "admin", "en")
+
+    def run_with(self, result):
+        with mock.patch.object(h, "run_js", return_value=result) as m:
+            data = h.execute(PROD, "/hac", self.form, 30)
+        self.assertEqual(m.call_args[0][0], PROD)
+        return data
+
+    def test_ok(self):
+        self.assertEqual(self.run_with({"status": 200, "body": {"headers": [], "resultList": []}})["headers"], [])
+
+    def test_login_and_errors(self):
+        for res, msg in [({"login": True, "status": 200}, "session expired"),
+                         ({"status": 403, "body": "x"}, "session expired"),
+                         ({"status": 500, "body": "boom"}, "HTTP 500"),
+                         ({"status": 200, "body": {"exception": {"message": "unknown type Foo"}}}, "unknown type Foo")]:
+            with self.assertRaisesRegex(h.CliError, msg):
+                self.run_with(res)
+
+
+class TabsTest(unittest.TestCase):
+    URLS = [PROD + "/hac/console/flexsearch", PROD + "/backoffice", STAGE + "/hac",
+            "https://evil.example/hac", "https://x.commerce.ondemand.com.evil.example/hac",
+            "http://backoffice.c1abc-acme-d1-public.model-t.cc.commerce.ondemand.com/hac",
+            PROD + "/hacker"]
+
+    def test_zero_config(self):
+        mine, other = h.label_tabs({}, self.URLS)
+        self.assertEqual([(o, p, l["name"], l["code"]) for o, p, l in mine],
+                         [(PROD, "/hac", "prod", "p1"), (STAGE, "/hac", "stage", "s1")])
+        self.assertEqual(other, [])
+
+    def test_configured_url_only(self):
+        project = {"envs": {"live": {"code": "p1", "hac": "https://hac.acme.example/hac"}}}
+        mine, other = h.label_tabs(project, self.URLS + ["https://hac.acme.example/hac/console"])
+        self.assertEqual([(o, p, l["name"], l["source"]) for o, p, l in mine],
+                         [("https://hac.acme.example", "/hac", "live", "config")])
+        self.assertEqual(other, [PROD + "/hac", STAGE + "/hac"])
+
+    def test_code_only_envs(self):
+        project = {"envs": {"production": {"code": "p1"}}}
+        mine, other = h.label_tabs(project, self.URLS)
+        self.assertEqual([(o, l["name"]) for o, _, l in mine], [(PROD, "production")])
+        self.assertEqual(other, [STAGE + "/hac"])
+
+    def test_root_context(self):
+        project = {"envs": {"prod": {"code": "p1", "hac": "https://hac.acme.example/"}}}
+        mine, _ = h.label_tabs(project, ["https://hac.acme.example/console/flexsearch"])
+        self.assertEqual(mine[0][:2], ("https://hac.acme.example", ""))
+
+    def test_choose_env(self):
+        mine, _ = h.label_tabs({}, self.URLS)
+        self.assertEqual(h.choose_env(mine, "stage", {})[0], STAGE)
+        self.assertEqual(h.choose_env(mine, "p1", {})[0], PROD)
+        with self.assertRaisesRegex(h.CliError, "Several environments"):
+            h.choose_env(mine, None, {})
+        with self.assertRaisesRegex(h.CliError, "https://hac.example/hac"):
+            h.choose_env(mine, "dev", {"envs": {"dev": {"code": "d1", "hac": "https://hac.example/hac"}}})
+
+
+class HacConfigTest(unittest.TestCase):
+    def load(self, repo, user):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".claude"))
+            with open(os.path.join(d, ".claude", "sap-commerce.json"), "w") as f:
+                json.dump(repo, f)
+            up = os.path.join(d, "user.json")
+            with open(up, "w") as f:
+                json.dump(user, f)
+            return projcfg.load(cwd=d, user_path=up)
+
+    def test_repo_file_limited_to_ccv2_domain(self):
+        ok = {"project": "a", "envs": {"prod": {"hac": PROD + "/hac"}}}
+        self.assertEqual(self.load(ok, {})["projects"]["a"]["envs"]["prod"]["hac"], PROD + "/hac")
+        bad = {"project": "a", "envs": {"prod": {"hac": "https://hac.acme.example/hac"}}}
+        with self.assertRaisesRegex(projcfg.ConfigError, "user file"):
+            self.load(bad, {})
+
+    def test_user_file_may_use_custom_domain(self):
+        cfg = self.load({"project": "a", "envs": {"prod": {"code": "p1"}}},
+                        {"projects": {"a": {"envs": {"prod": {"hac": "https://hac.acme.example/hac"}}}}})
+        self.assertEqual(cfg["projects"]["a"]["envs"]["prod"], {"code": "p1", "hac": "https://hac.acme.example/hac"})
+
+    def test_plain_https_only(self):
+        for url in ["http://hac.acme.example/hac", "https://u:p@hac.acme.example/hac",
+                    "https://hac.acme.example/hac?x=1", "https://hac.acme.example:99999/hac", "hac"]:
+            self.assertFalse(projcfg.is_hac_url(url, trusted=True), url)
+
+
+class CliTest(unittest.TestCase):
+    def test_dry_run(self):
+        with mock.patch("sys.stdout") as out:
+            self.assertEqual(h.main(["query", "SELECT {pk} FROM {Product}", "--dry-run"]), 0)
+        printed = "".join(c[0][0] for c in out.write.call_args_list)
+        self.assertIn('"commit": "false"', printed)
+
+    def test_refused_query_exit_code(self):
+        with mock.patch("sys.stderr"):
+            self.assertEqual(h.main(["query", "DELETE FROM {Product}", "--dry-run"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

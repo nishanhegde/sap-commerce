@@ -13,8 +13,11 @@ Schema (both files):
       "paths": ["~/work/<project>"],          # optional: working dirs that select this project
       "ownPackages": ["com.example"],         # optional: --ours filter, stack-frame highlighting
       "notes": "free text shown to the agent", # optional: project rules
-      "envs": {"<env name>": {"code": "s1", "logs": "https://dashboards-sf-..."}}}}}
-Per env, `logs` is the Cloud Logging dashboard URL (`url` is accepted as an alias).
+      "envs": {"<env name>": {"code": "s1", "logs": "https://dashboards-sf-...",
+                              "hac": "https://backoffice.<...>.commerce.ondemand.com/hac"}}}}}
+Per env, `logs` is the Cloud Logging dashboard URL (`url` is accepted as an alias) and `hac` the
+HAC base URL (sap-commerce-hac skill). A repo file may only name HAC hosts under the CCv2 domain
+(`*.commerce.ondemand.com`); custom domains go in the user file, which is the user's own.
 A repo file may instead hold a single project: {"project": "<name>", "envs": {...}, ...}.
 With no config at all, environments are auto-detected from the open tabs.
 """
@@ -23,6 +26,8 @@ import os
 from urllib.parse import urlsplit
 
 from chrome_session.tabs import ALLOWED_HOST_SUFFIX, is_logging_url
+
+CCV2_HAC_HOST_SUFFIX = ".commerce.ondemand.com"
 
 REPO_CONFIG = os.path.join(".claude", "sap-commerce.json")
 LEGACY_REPO_CONFIG = os.path.join(".claude", "sap-commerce-kibana-logs.json")
@@ -111,21 +116,49 @@ def load(cwd=None, user_path=None):
     repo_projects, repo_default = normalize(_read(repo_path) if repo_path else None)
     user_path = user_path or USER_CONFIG
     user_projects, _ = normalize(_read(user_path))
+    validate(repo_projects, trusted=False, source=repo_path)
+    validate(user_projects, trusted=True, source=user_path)
     projects = deep_merge(repo_projects, user_projects)
-    validate(projects)
     return {"projects": projects,
             "repoDefault": repo_default,
             "sources": [p for p in (repo_path, user_path if os.path.isfile(user_path) else None) if p]}
 
 
-def validate(projects):
-    """Refuse dashboard URLs outside SAP Cloud Logging hosts (a repo file is not trusted for that)."""
+def hac_base(url):
+    """(origin, path) of a HAC base URL such as https://host/hac; raise ValueError when unusable."""
+    p = urlsplit(url or "")
+    host = (p.hostname or "").lower()
+    port = p.port  # raises ValueError on a malformed port
+    if p.scheme != "https" or not host or p.username or p.password or p.query or p.fragment:
+        raise ValueError("not a plain https URL")
+    return "https://%s%s" % (host, (":%d" % port) if port else ""), p.path.rstrip("/")
+
+
+def is_hac_url(url, trusted=False):
+    """https HAC URL; from an untrusted source (repo file) only under the CCv2 domain."""
+    try:
+        origin, _ = hac_base(url)
+    except ValueError:
+        return False
+    return trusted or urlsplit(origin).hostname.endswith(CCV2_HAC_HOST_SUFFIX)
+
+
+def validate(projects, trusted=True, source=None):
+    """Refuse dashboard URLs outside SAP Cloud Logging hosts (a repo file is not trusted for that),
+    and HAC URLs that are not plain https (from a repo file: not under the CCv2 domain)."""
+    where = (" (%s)" % source) if source else ""
     for pname, p in projects.items():
         for ename, e in ((p or {}).get("envs") or {}).items():
             url = (e or {}).get("logs")
             if url and not is_logging_url(url):
-                raise ConfigError("Project '%s', env '%s': logs URL %r is not an https URL under %s"
-                                  % (pname, ename, url, ALLOWED_HOST_SUFFIX))
+                raise ConfigError("Project '%s', env '%s': logs URL %r is not an https URL under %s%s"
+                                  % (pname, ename, url, ALLOWED_HOST_SUFFIX, where))
+            hac = (e or {}).get("hac")
+            if hac and not is_hac_url(hac, trusted):
+                raise ConfigError("Project '%s', env '%s': hac URL %r is not %s%s" % (
+                    pname, ename, hac, "a plain https URL" if trusted else
+                    "an https URL under %s (custom domains belong in the user file)" % CCV2_HAC_HOST_SUFFIX,
+                    where))
 
 
 def _path_match_len(cwd, paths):
@@ -166,9 +199,9 @@ def origin_of(url):
     return "%s://%s" % (p.scheme, p.netloc)
 
 
-def env_for_origin(project, origin):
+def env_for_origin(project, origin, key="logs"):
     for name, e in (project.get("envs") or {}).items():
-        if e.get("logs") and origin_of(e["logs"]) == origin:
+        if e.get(key) and origin_of(e[key]) == origin:
             return name, e
     return None, None
 
@@ -180,9 +213,9 @@ def env_for_code(project, code):
     return None
 
 
-def url_for_env(project, wanted):
+def url_for_env(project, wanted, key="logs"):
     w = wanted.lower()
     for name, e in (project.get("envs") or {}).items():
         if w in (name.lower(), str(e.get("code", "")).lower()):
-            return e.get("logs")
+            return e.get(key)
     return None

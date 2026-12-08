@@ -1,7 +1,7 @@
 """Start a Chrome (or another Chromium browser) that the CDP transport can talk to.
 
 It runs with its own profile directory, because Chrome refuses remote debugging on the default
-profile. Log in to the Cloud Logging dashboard once in that window; the profile keeps the session.
+profile. Log in once in that window (Cloud Logging, HAC); the profile keeps the session.
 
 The DevTools port is random by default. Chrome writes it, with the browser's unguessable
 WebSocket path, to <profile>/DevToolsActivePort; an endpoint is trusted only when its
@@ -56,7 +56,7 @@ def profile_port(profile=None):
     profile = profile or default_profile()
     port = verified_port(profile)
     if not port:
-        raise ChromeSessionError("No logs browser running for profile %s. %s" % (profile, cdp.START_HINT))
+        raise ChromeSessionError("No debug browser running for profile %s. %s" % (profile, cdp.START_HINT))
     return port
 
 _MAC = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -103,7 +103,7 @@ def launch(port=0, profile=None, urls=(), binary=None, wait=15):
     profile = profile or default_profile()
     running = verified_port(profile)
     if running and port and running != port:
-        raise ChromeSessionError("The logs browser for %s already runs on port %d, not %d."
+        raise ChromeSessionError("The debug browser for %s already runs on port %d, not %d."
                                  % (profile, running, port))
     if running and not urls:
         return "already running: DevTools on 127.0.0.1:%d, profile %s" % (running, profile)

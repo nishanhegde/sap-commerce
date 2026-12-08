@@ -3,7 +3,7 @@
 Two transports with the same interface (`list_tab_urls`, `run_js`):
   applescript  macOS only: the user's normal Chrome, via `osascript` (default on macOS)
   cdp          any OS: a Chrome started with remote debugging and its own profile
-               (default elsewhere; `kibana_cli.py chrome` starts it). Without an explicit
+               (default elsewhere; the skills' `chrome` command starts it). Without an explicit
                port, the port is read from that profile and checked (launch.profile_port).
 Choose with configure(), --browser or $SAP_COMMERCE_BROWSER.
 """
@@ -29,7 +29,7 @@ def default_transport(environ=None, platform=None):
 
 
 def default_port(environ=None):
-    """Explicit port from $SAP_COMMERCE_CDP_PORT, else None (= the logs browser's own port)."""
+    """Explicit port from $SAP_COMMERCE_CDP_PORT, else None (= the debug browser's own port)."""
     environ = os.environ if environ is None else environ
     raw = environ.get("SAP_COMMERCE_CDP_PORT")
     if not raw:

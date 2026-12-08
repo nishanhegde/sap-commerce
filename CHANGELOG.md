@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — 2026-12-08 (pre-release)
+- **New skill `sap-commerce-hac`:** read-only FlexibleSearch in HAC through the logged-in HAC
+  tab (`hac_cli.py config | tabs | chrome | query`). One `SELECT` only, `commit=false`, rows
+  capped (default 100, max 1000), personal data hidden (`--show-personal-data` to show; secrets
+  always hidden). No SQL console, Groovy scripting or ImpEx.
+- Config: new per-env key `hac`. A repo file may only name hosts under
+  `*.commerce.ondemand.com`; custom domains go in the user file.
+- Browser messages are skill-neutral ("debug browser" instead of "logs browser").
+
 ## 0.6.0 — 2026-12-08 (pre-release)
 - **Renamed the skill `logs` → `sap-commerce-logs`** (folder `skills/sap-commerce-logs`), so it
   has a distinct name in Copilot and other agents. In Claude Code it is now

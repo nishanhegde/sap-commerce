@@ -1,14 +1,15 @@
 # sap-commerce — Claude Code plugin / Agent Skills for SAP Commerce Cloud
 
-Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. First skill:
-**`logs`** — read-only search of SAP Commerce Cloud (CCv2) logs (SAP Cloud Logging / OpenSearch
-Dashboards, "Kibana") through the user's logged-in Chrome tab. Must work in **Claude Code and
-GitHub Copilot** (Agent Skills).
+Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. Skills, both
+through the user's logged-in Chrome tab, both read-only:
+**`sap-commerce-logs`** — search CCv2 logs (SAP Cloud Logging / OpenSearch Dashboards, "Kibana");
+**`sap-commerce-hac`** — FlexibleSearch in HAC. Must work in **Claude Code and GitHub Copilot**
+(Agent Skills).
 
-Next: switch own install to the GitHub marketplace (below), then test in Copilot; 1.0.0 + tag.
+Next: live-test HAC via CDP and on a `*.commerce.ondemand.com` host (zero-config); 1.0.0 + tag.
 
 ## Current state (2026-12-08)
-- Plugin `sap-commerce` v0.6.0, skill `sap-commerce-logs` → `sap-commerce:sap-commerce-logs`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.7.0, skills `sap-commerce-logs`, `sap-commerce-hac` → `sap-commerce:<skill>`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
@@ -27,7 +28,10 @@ skills/sap-commerce-logs/            SELF-CONTAINED Agent Skill (ships as-is to 
                                      applescript.py (macOS), cdp.py (any OS, own WebSocket client),
                                      launch.py (`chrome` cmd), common.py (wrap/guard JS), tabs.py
   examples/sap-commerce.json
-tests/test_kibana_cli.py, test_cdp.py   unittest, offline (no Chrome; test_cdp has a fake DevTools server)
+skills/sap-commerce-hac/             SELF-CONTAINED: SKILL.md, scripts/hac_cli.py (config | tabs | chrome | query),
+                                     + identical copies of config.py and chrome_session/
+tests/test_kibana_cli.py, test_cdp.py, test_hac_cli.py   unittest, offline (test_cdp: fake DevTools server)
+tests/test_shared_code.py            fails when the shared copies differ between skills
 install.sh                           symlink/copy skills for claude | copilot | --dest
 .github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos, windows)
 README.md  CHANGELOG.md  LICENSE (MIT)
@@ -65,14 +69,27 @@ README.md  CHANGELOG.md  LICENSE (MIT)
   `url` = alias, normalized to `logs` per source before merging). Project resolution:
   `--project` → repo file → longest `paths` match on cwd → only project → zero-config.
 - `--ours` = loggers under `ownPackages` (`pkg.*`), OR-ed with `--logger`. Repeat/comma = OR.
+- **HAC:** env key `hac` = HAC base URL (origin + context path, usually `/hac`). Repo file: host
+  must be under `*.commerce.ondemand.com`; user file: any plain https URL (validated per source
+  before merging). Zero-config: tabs on `*.commerce.ondemand.com` under `/hac`, env code from
+  the hostname (`-p1-public.`). In the tab: GET `<base>/console/flexsearch` for the CSRF meta
+  (also detects login redirect), then POST `<base>/console/flexsearch/execute` (form:
+  flexibleSearchQuery, sqlQuery="", maxCount, user, locale, dataSource, commit=false).
+  `check_query`: one SELECT, no `;`/comments/write keywords outside literals and `{…}` names.
+  Live-tested 0.7.0 on stage (custom domain, AppleScript): response = {headers, resultList,
+  resultCount, executionTime, exception, query, …}; COUNT columns have an empty header (→ colN).
+  Personal-data columns masked + emails in any cell; secrets always; `name`/`displayName` too
+  when the query reads Customer/User/Employee/Address/Principal*/Contact* types. No SQL console, scripting
+  or ImpEx — never add them without an explicit decision.
 
 ## Working rules
 - **No project/company specifics in the source** (names, URLs, packages). They belong in the
   user's config. Before any commit/push, `grep -rniE` the tree for the names/hosts/packages/dashboard UUIDs
   in the user's config (`~/.config/sap-commerce/config.json`): must find nothing.
 - Python 3.9+ compatible, **stdlib only**. macOS (AppleScript or CDP), Linux/Windows (CDP).
-- Each skill folder must stay self-contained (Copilot copies the folder). Shared code is copied
-  per skill; add a CI identity check when a second skill exists.
+- Each skill folder must stay self-contained (Copilot copies the folder). Shared code
+  (`scripts/config.py`, `scripts/chrome_session/`) is copied per skill: edit it in
+  `sap-commerce-logs`, then copy to the other skills; `test_shared_code` enforces identity.
 - SKILL.md stays agent-neutral (no Claude-only variables/tools in instructions).
 - Tests: `python3 -m unittest discover -s tests` (3.9 check: `uv run --no-project --python 3.9 python -m unittest discover -s tests`).
 - Live smoke test (needs a logged-in Cloud Logging tab and Chrome *View → Developer → Allow

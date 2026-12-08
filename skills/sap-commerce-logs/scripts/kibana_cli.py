@@ -391,7 +391,7 @@ def cmd_config(args):
     transport, port = chrome_session.current()
     if transport == "cdp":
         transport += (" (DevTools port %d)" % port) if port else \
-            " (port of the logs browser, profile %s)" % browser_launch.default_profile()
+            " (port of the debug browser, profile %s)" % browser_launch.default_profile()
     print("browser: %s" % transport)
     print("projects: %s" % (", ".join(sorted(cfg["projects"])) or "-"))
     name, project = projcfg.resolve_project(cfg, args.project)

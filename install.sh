@@ -16,7 +16,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SKILLS=(sap-commerce-logs)
+SKILLS=(sap-commerce-logs sap-commerce-hac)
 LEGACY_SKILLS=(logs)   # pre-0.6 folder name; removed when it is ours
 TARGET="" DEST="" COPY=0 FORCE=0 REMOVE=0
 

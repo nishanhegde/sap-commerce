@@ -1,7 +1,7 @@
 """Run JavaScript inside a logged-in Chrome tab via the Chrome DevTools Protocol (any OS).
 
 Chrome must run with `--remote-debugging-port` and its own `--user-data-dir` (Chrome refuses
-remote debugging on the default profile); `kibana_cli.py chrome` starts it that way.
+remote debugging on the default profile); the skills' `chrome` command starts it that way.
 Only 127.0.0.1 is ever contacted. The tab's own session cookie authenticates the request;
 no credentials are handled here. Standard library only: a minimal WebSocket client is included.
 """
@@ -24,8 +24,8 @@ MAX_MESSAGE = 64 * 1024 * 1024
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-START_HINT = ("Start the logs browser with: python3 <skill-dir>/scripts/kibana_cli.py chrome, "
-              "then open the Cloud Logging dashboard in it and log in.")
+START_HINT = ("Start the debug browser with the skill's `chrome` command (python3 <skill-dir>/scripts/"
+              "kibana_cli.py chrome, or hac_cli.py chrome), then open the page in it and log in.")
 
 
 def http_json(port, path, timeout=15):
