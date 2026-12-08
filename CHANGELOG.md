@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2 — 2026-12-08 (pre-release)
+- `sap-commerce-hac`: close remaining ways around the data checks (security review of 0.7.1):
+  raw database columns outside `{…}` (`p_email`, `item_t0.p_x`) are refused; secret attributes
+  are refused anywhere in the query, also in conditions and subqueries; `FROM` must name a
+  `{Type}` (no derived tables); `UNION`/`INTERSECT`/`EXCEPT` are refused.
+
 ## 0.7.1 — 2026-12-08 (pre-release)
 - `sap-commerce-hac` hardening (from a security review of 0.7.0):
   - Backslashes are refused (on MySQL `\'` does not end a string, so a statement could hide

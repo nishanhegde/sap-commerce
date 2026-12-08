@@ -17,8 +17,9 @@ Runs inside the user's open Chrome tab of the environment's HAC
 (`https://backoffice.<…>.commerce.ondemand.com/hac` on CCv2), so their HAC login authenticates it.
 Only the FlexibleSearch console is used: one `SELECT`, `commit=false`, rows capped. Queries
 that could write (INSERT, UPDATE, DELETE, DDL, `;`, comments, functions not on its allow-list,
-…) are refused by the CLI. Password/token attributes cannot be selected; personal attributes only
-as a plain `{attr}` column (no alias or expression), so they are hidden.
+…) are refused by the CLI, as are raw database columns outside `{…}`, `UNION` and derived
+tables in `FROM`. Password/token attributes cannot be used at all; personal attributes only as a
+plain `{attr}` column (no alias or expression), so they are hidden.
 
 **Browser.** On macOS it uses the user's normal Chrome (AppleScript). On Linux and Windows (or
 with `--browser cdp` / `SAP_COMMERCE_BROWSER=cdp`) it uses a separate Chrome window started

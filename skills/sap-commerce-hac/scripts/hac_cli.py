@@ -40,7 +40,9 @@ class CliError(Exception):
 # Never legitimate in a read query. Checked outside string literals and {type/attribute} names.
 FORBIDDEN_WORDS = ("insert", "update", "delete", "merge", "upsert", "drop", "alter", "truncate",
                    "create", "rename", "grant", "revoke", "exec", "execute", "call", "into",
-                   "lock", "sleep", "pg_sleep", "waitfor", "benchmark", "shutdown")
+                   "lock", "sleep", "pg_sleep", "waitfor", "benchmark", "shutdown",
+                   # a second SELECT's columns would bypass the select-list checks
+                   "union", "intersect", "except")
 _FORBIDDEN_RE = re.compile(r"\b(%s)\b" % "|".join(FORBIDDEN_WORDS), re.I)
 _STRING_RE = re.compile(r"'(?:[^']|'')*'")
 _NAME_RE = re.compile(r"\{[^{}]*\}")
@@ -55,7 +57,9 @@ SAFE_FUNCTIONS = {
 }
 PAREN_KEYWORDS = {"in", "exists", "and", "or", "not", "on", "where", "having", "select", "from",
                   "when", "then", "else", "case", "any", "all", "as", "by", "distinct", "join",
-                  "between", "like", "is", "union", "with"}
+                  "between", "like", "is"}
+# Raw database columns (p_email, item_t0.p_x) would bypass the {attribute} checks.
+_RAW_COLUMN_RE = re.compile(r"\bp_\w+|\b[A-Za-z_]\w*\s*\.\s*[A-Za-z_]\w*", re.I)
 _CALL_RE = re.compile(r"(\.)?\s*\b([A-Za-z_]\w*)\s*\(")
 
 
@@ -138,6 +142,15 @@ def check_query(query, show_personal=False):
         w = word.lower()
         if dot or (w not in SAFE_FUNCTIONS and w not in PAREN_KEYWORDS):
             raise CliError("Refused: function '%s' is not on the read-only allow-list" % word)
+    m = _RAW_COLUMN_RE.search(plain)
+    if m:
+        raise CliError("Refused: raw column %r; reference attributes as {attribute}" % m.group(0))
+    for m in re.finditer(r"\bfrom\b\s*(.?)", plain, re.I):
+        if m.group(1) != "{":
+            raise CliError("Refused: FROM must name a {Type} (no derived tables)")
+    for m in re.finditer(r"(\bfrom\s*)?\{([^{}]*)\}", code, re.I):
+        if not m.group(1) and any(p in _attr(m.group(2)) for p in SECRET_PARTS):
+            raise CliError("Refused: '%s' (secrets are never read, not even in a condition)" % m.group(2).strip())
     check_selected(code, show_personal)
     return q
 

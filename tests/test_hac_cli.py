@@ -84,6 +84,18 @@ class QueryGuardTest(unittest.TestCase):
                   "SELECT {p.name} AS n FROM {Product AS p}"]:
             h.check_query(q)
 
+    def test_raw_columns_union_derived_tables(self):
+        for q, msg in [("SELECT item_t0.p_encodedpassword AS x FROM {User}", "raw column"),
+                       ("SELECT p_email FROM {Customer}", "raw column"),
+                       ("SELECT {pk} FROM {Product} UNION SELECT {email} AS code FROM {Customer}", "UNION"),
+                       ("SELECT x FROM ({{ SELECT {email} AS x FROM {Customer} }}) t", "FROM must"),
+                       ("SELECT {pk} FROM {User} WHERE {encodedPassword} LIKE 'a%'", "secrets"),
+                       ("SELECT {pk} FROM {Product} WHERE {pk} IN ({{ SELECT {u.pk} FROM {User AS u} "
+                        "WHERE {u.passwordAnswer} = 'x' }})", "secrets")]:
+            with self.assertRaisesRegex(h.CliError, msg, msg=q):
+                h.check_query(q, show_personal=True)
+        h.check_query("SELECT COUNT({pk}) FROM {OAuthAccessToken}")  # type names may contain "token"
+
     def test_skill_recipes_pass(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-hac", "SKILL.md")
         with open(path) as f:

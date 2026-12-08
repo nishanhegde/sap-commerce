@@ -209,7 +209,8 @@ python3 $H --env prod query 'SELECT …' --dry-run                   # print the
   `INSERT`/`UPDATE`/`DELETE`/DDL keywords, `INTO`, `FOR UPDATE` and similar are refused before
   anything is sent (string literals and `{type/attribute}` names are not checked, so
   `WHERE {code} = 'delete'` is fine). Function calls must be on an allow-list (aggregates,
-  string and date functions); backslashes, quoted identifiers and `@` variables are refused.
+  string and date functions); backslashes, quoted identifiers, `@` variables, raw database
+  columns outside `{…}`, `UNION` and derived tables in `FROM` are refused.
   Rows: `--max-rows`, default 100, max 1000.
 - **Personal data hidden:** columns such as email, first/last name, phone, street, postal code,
   IBAN and card numbers show `<hidden>`, and email addresses in any cell show `<email>`.
