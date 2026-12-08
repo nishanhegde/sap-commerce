@@ -3,9 +3,11 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import unittest
 
@@ -67,6 +69,7 @@ class FakeDevTools(object):
         self.value_for = value_for or (lambda page, expr: MARKER + json.dumps({"ok": True, "value": page}))
         self.fragment, self.ping = fragment, ping
         self.expressions, self.headers = [], []
+        self.version = {"Browser": "Fake", "webSocketDebuggerUrl": "ws://127.0.0.1:%d/devtools/browser/real-guid" % self.port}
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
@@ -99,7 +102,7 @@ class FakeDevTools(object):
         hdrs = dict((a.strip().lower(), b.strip()) for a, _, b in (l.partition(":") for l in lines[1:]))
         self.headers.append(hdrs)
         if path == "/json/list" or path == "/json/version":
-            body = json.dumps(self.pages if path == "/json/list" else {"Browser": "Fake"}).encode()
+            body = json.dumps(self.pages if path == "/json/list" else self.version).encode()
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
                          b"Connection: close\r\n\r\n%s" % (len(body), body))
             return
@@ -220,7 +223,7 @@ class TransportChoiceTest(unittest.TestCase):
             chrome_session.default_transport({"SAP_COMMERCE_BROWSER": "firefox"}, "linux")
 
     def test_port(self):
-        self.assertEqual(chrome_session.default_port({}), 9222)
+        self.assertIsNone(chrome_session.default_port({}))
         self.assertEqual(chrome_session.default_port({"SAP_COMMERCE_CDP_PORT": "9333"}), 9333)
         with self.assertRaises(ChromeSessionError):
             chrome_session.default_port({"SAP_COMMERCE_CDP_PORT": "abc"})
@@ -231,6 +234,47 @@ class TransportChoiceTest(unittest.TestCase):
             self.assertEqual(chrome_session.current(), ("cdp", 9333))
         finally:
             chrome_session._state.update(transport=None, port=None)
+
+
+class ProfilePortTest(unittest.TestCase):
+    """The DevTools port is trusted only when it matches the profile's DevToolsActivePort."""
+
+    def setUp(self):
+        self.srv = FakeDevTools([])
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        self.srv.close()
+        shutil.rmtree(self.dir)
+
+    def write(self, text):
+        with open(os.path.join(self.dir, launch.ACTIVE_PORT_FILE), "w") as f:
+            f.write(text)
+
+    def test_verified(self):
+        self.write("%d\n/devtools/browser/real-guid" % self.srv.port)
+        self.assertEqual(launch.verified_port(self.dir), self.srv.port)
+        self.assertEqual(launch.profile_port(self.dir), self.srv.port)
+
+    def test_squatter_or_stale_file_rejected(self):
+        self.write("%d\n/devtools/browser/other-guid" % self.srv.port)
+        self.assertIsNone(launch.verified_port(self.dir))
+        with self.assertRaisesRegex(ChromeSessionError, "kibana_cli.py chrome"):
+            launch.profile_port(self.dir)
+
+    def test_missing_or_garbage_file(self):
+        self.assertIsNone(launch.verified_port(self.dir))
+        for text in ("", "abc\n/devtools/browser/x", "%d\n/etc/passwd" % self.srv.port, "99999\n/devtools/browser/x"):
+            self.write(text)
+            self.assertIsNone(launch.verified_port(self.dir))
+
+    def test_launch_refuses_busy_fixed_port(self):
+        with self.assertRaisesRegex(ChromeSessionError, "already used by another program"):
+            launch.launch(port=self.srv.port, profile=self.dir, binary="/nonexistent/chrome")
+
+    def test_already_running(self):
+        self.write("%d\n/devtools/browser/real-guid" % self.srv.port)
+        self.assertIn("already running", launch.launch(profile=self.dir, binary="/nonexistent/chrome"))
 
 
 class LaunchTest(unittest.TestCase):

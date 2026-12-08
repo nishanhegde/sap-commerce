@@ -1,17 +1,16 @@
 # sap-commerce — Claude Code plugin / Agent Skills for SAP Commerce Cloud
 
-Personal repo, **private on GitHub** (`nishanhegde/sap-commerce`) until fully tested. First skill:
+Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. First skill:
 **`logs`** — read-only search of SAP Commerce Cloud (CCv2) logs (SAP Cloud Logging / OpenSearch
 Dashboards, "Kibana") through the user's logged-in Chrome tab. Must work in **Claude Code and
 GitHub Copilot** (Agent Skills).
 
-Plan and open decisions: [`docs/repo-plan.md`](docs/repo-plan.md). Phase A done (0.4.x);
-next = **Phase B** (switch own install to the GitHub marketplace), then Phase C (Copilot).
+Next: switch own install to the GitHub marketplace (below), then test in Copilot; 1.0.0 + tag.
 
 ## Current state (2026-12-07)
-- Plugin `sap-commerce` v0.5.0, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.5.1, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
-- 55 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
+- 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
 - Old names (`sap-commerce-kibana-logs` config files, `$SAP_KIBANA_CONFIG`, env key `url`) are
   still read as fallbacks — remove after one release.
@@ -31,15 +30,17 @@ skills/logs/                         SELF-CONTAINED Agent Skill (ships as-is to 
 tests/test_kibana_cli.py, test_cdp.py   unittest, offline (no Chrome; test_cdp has a fake DevTools server)
 install.sh                           symlink/copy skills for claude | copilot | --dest
 .github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos, windows)
-docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
+README.md  CHANGELOG.md  LICENSE (MIT)
 ```
 
 ## How it works (don't break these)
 - **Transport:** finds the Chrome tab by origin and runs a sync `XMLHttpRequest` inside it;
   Chrome attaches the SSO cookie. No credentials anywhere. `applescript` (macOS default,
   `execute javascript` in the user's Chrome) or `cdp` (Linux/Windows default: `Runtime.evaluate`
-  over DevTools on 127.0.0.1 only, Chrome started by `kibana_cli.py chrome` with its own profile;
-  ws URLs not on 127.0.0.1:<port> are refused; no Origin header sent).
+  over DevTools on 127.0.0.1 only, Chrome started by `kibana_cli.py chrome` with its own profile
+  and a random port; the port is read from `<profile>/DevToolsActivePort` and trusted only when
+  `/json/version` reports the same browser id; ws URLs not on 127.0.0.1:<port> are refused;
+  no Origin header sent).
   Result is tagged with a marker so discarded/frozen tabs are skipped.
 - **Endpoint:** `POST /internal/search/opensearch` with `{"params": {"index", "body"}}`, headers
   `osd-xsrf: true`. Index `logs-json-*`. Index patterns via `GET /api/saved_objects/_find`.
@@ -67,7 +68,8 @@ docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
 
 ## Working rules
 - **No project/company specifics in the source** (names, URLs, packages). They belong in the
-  user's config. Before any commit/publish run the scan from the plan's pre-publish checklist.
+  user's config. Before any commit/push, `grep -rniE` the tree for the names/hosts/packages/dashboard UUIDs
+  in the user's config (`~/.config/sap-commerce/config.json`): must find nothing.
 - Python 3.9+ compatible, **stdlib only**. macOS (AppleScript or CDP), Linux/Windows (CDP).
 - Each skill folder must stay self-contained (Copilot copies the folder). Shared code is copied
   per skill; add a CI identity check when a second skill exists.
@@ -79,9 +81,8 @@ docs/repo-plan.md  README.md  CHANGELOG.md  LICENSE (MIT)
 - Installed plugin copies are **snapshots**: bump `version` in `plugin.json` and
   `marketplace.json` (+ CHANGELOG), push, then `claude plugin marketplace update sap-commerce` +
   `claude plugin update sap-commerce@sap-commerce`; restart Claude Code.
-- Repo stays **private** until the maintainer says otherwise.
 
-## Switching the maintainer to the published repo (Phase B)
+## Switching the maintainer to the published repo
 ```bash
 claude plugin uninstall sap-commerce-kibana-logs@local-plugins
 claude plugin marketplace remove local-plugins

@@ -389,7 +389,10 @@ def cmd_config(args):
     print("sources: %s" % (", ".join(cfg["sources"]) or "none (zero-config: envs auto-detected)"))
     print("  repo file: <repo>/%s   user file: %s" % (projcfg.REPO_CONFIG, projcfg.USER_CONFIG))
     transport, port = chrome_session.current()
-    print("browser: %s%s" % (transport, (" (DevTools port %d)" % port) if transport == "cdp" else ""))
+    if transport == "cdp":
+        transport += (" (DevTools port %d)" % port) if port else \
+            " (port of the logs browser, profile %s)" % browser_launch.default_profile()
+    print("browser: %s" % transport)
     print("projects: %s" % (", ".join(sorted(cfg["projects"])) or "-"))
     name, project = projcfg.resolve_project(cfg, args.project)
     if not name:
@@ -419,7 +422,7 @@ def cmd_chrome(args):
                                    % (name, e["logs"]))
                 urls.append(e["logs"])
     _, port = chrome_session.current()
-    print(browser_launch.launch(port=port, profile=args.profile, urls=urls))
+    print(browser_launch.launch(port=port or 0, urls=urls))
     print("Opened: %s" % (", ".join(urls) if urls else "(no configured logs URL; open the Cloud "
                                                          "Logging dashboard in that window)"))
     print("Log in once in that window; the profile keeps the session. Then: --browser cdp tabs")
@@ -510,7 +513,8 @@ def build_parser():
     ap.add_argument("--browser", choices=("auto", "applescript", "cdp"),
                     help="transport: applescript (macOS), cdp (any OS, Chrome with remote debugging); "
                          "default $SAP_COMMERCE_BROWSER or auto")
-    ap.add_argument("--cdp-port", type=int, help="DevTools port (default $SAP_COMMERCE_CDP_PORT or 9222)")
+    ap.add_argument("--cdp-port", type=int, help="fixed DevTools port (default $SAP_COMMERCE_CDP_PORT, else the "
+                                                 "random port of the browser started by `chrome`)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("config", help="show configuration, projects, envs and notes").set_defaults(fn=cmd_config)
@@ -518,7 +522,6 @@ def build_parser():
     sub.add_parser("patterns", help="list index patterns").set_defaults(fn=cmd_patterns)
     c = sub.add_parser("chrome", help="start Chrome with remote debugging for --browser cdp")
     c.add_argument("--url", action="append", help="dashboard URL to open (default: the project's logs URLs)")
-    c.add_argument("--profile", default=browser_launch.DEFAULT_PROFILE, help="browser profile directory")
     c.set_defaults(fn=cmd_chrome, force_cdp=True)
 
     s = sub.add_parser("search", help="fetch log entries")

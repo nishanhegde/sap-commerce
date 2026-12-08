@@ -18,17 +18,14 @@ from urllib.parse import urlsplit
 
 from .common import MARKER, ChromeSessionError, guard_origin, is_origin_tab, parse_result, wrap_js
 
-DEFAULT_PORT = 9222
 HOST = "127.0.0.1"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 MAX_MESSAGE = 64 * 1024 * 1024
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-def _start_hint(port):
-    return ("Start the logs browser with: python3 <skill-dir>/scripts/kibana_cli.py chrome"
-            + ("" if port == DEFAULT_PORT else " --cdp-port %d" % port)
-            + ", then open the Cloud Logging dashboard in it and log in.")
+START_HINT = ("Start the logs browser with: python3 <skill-dir>/scripts/kibana_cli.py chrome, "
+              "then open the Cloud Logging dashboard in it and log in.")
 
 
 def http_json(port, path, timeout=15):
@@ -39,7 +36,7 @@ def http_json(port, path, timeout=15):
             raw = r.read()
     except (urllib.error.URLError, OSError) as e:
         raise ChromeSessionError("No Chrome with remote debugging on %s:%d (%s). %s"
-                                 % (HOST, port, getattr(e, "reason", e), _start_hint(port)))
+                                 % (HOST, port, getattr(e, "reason", e), START_HINT))
     try:
         return json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -60,7 +57,7 @@ def list_targets(port, timeout=15):
     return [t for t in data if isinstance(t, dict) and t.get("type") == "page"]
 
 
-def list_tab_urls(port=DEFAULT_PORT, timeout=15):
+def list_tab_urls(port, timeout=15):
     return [t.get("url", "") for t in list_targets(port, timeout) if t.get("url")]
 
 
@@ -206,7 +203,7 @@ def evaluate(ws_url, expression, timeout):
                 return msg
 
 
-def run_js(origin, js_body, port=DEFAULT_PORT, timeout=90):
+def run_js(origin, js_body, port, timeout=90):
     """Execute `js_body` in the first usable tab of `origin`; return its value."""
     js = wrap_js(guard_origin(origin, js_body))
     tabs = [t for t in list_targets(port, min(timeout, 15)) if is_origin_tab(t.get("url", ""), origin)]

@@ -1,6 +1,6 @@
 {
   "name": "sap-commerce",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "SAP Commerce Cloud (CCv2) skills for coding agents. logs: read-only log search in Cloud Logging / OpenSearch Dashboards (Kibana) through your logged-in Chrome tab",
   "author": {
     "name": "Nishan Hegde"

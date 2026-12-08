@@ -2,14 +2,15 @@
 
 Two transports with the same interface (`list_tab_urls`, `run_js`):
   applescript  macOS only: the user's normal Chrome, via `osascript` (default on macOS)
-  cdp          any OS: a Chrome started with --remote-debugging-port and its own profile
-               (default elsewhere; `kibana_cli.py chrome` starts it)
+  cdp          any OS: a Chrome started with remote debugging and its own profile
+               (default elsewhere; `kibana_cli.py chrome` starts it). Without an explicit
+               port, the port is read from that profile and checked (launch.profile_port).
 Choose with configure(), --browser or $SAP_COMMERCE_BROWSER.
 """
 import os
 import sys
 
-from . import applescript, cdp
+from . import applescript, cdp, launch
 from .common import ChromeSessionError, guard_origin, wrap_js, MARKER  # noqa: F401
 from .tabs import is_logging_url, matching_origins, origin_of, pick_origin  # noqa: F401
 
@@ -28,8 +29,11 @@ def default_transport(environ=None, platform=None):
 
 
 def default_port(environ=None):
+    """Explicit port from $SAP_COMMERCE_CDP_PORT, else None (= the logs browser's own port)."""
     environ = os.environ if environ is None else environ
-    raw = environ.get("SAP_COMMERCE_CDP_PORT") or str(cdp.DEFAULT_PORT)
+    raw = environ.get("SAP_COMMERCE_CDP_PORT")
+    if not raw:
+        return None
     try:
         port = int(raw)
     except ValueError:
@@ -53,15 +57,19 @@ def current():
     return _state["transport"], _state["port"]
 
 
+def _cdp_port():
+    return current()[1] or launch.profile_port()
+
+
 def list_tab_urls(timeout=15):
-    transport, port = current()
+    transport, _ = current()
     if transport == "cdp":
-        return cdp.list_tab_urls(port, timeout)
+        return cdp.list_tab_urls(_cdp_port(), timeout)
     return applescript.list_tab_urls(timeout)
 
 
 def run_js(origin, js_body, timeout=90):
-    transport, port = current()
+    transport, _ = current()
     if transport == "cdp":
-        return cdp.run_js(origin, js_body, port=port, timeout=timeout)
+        return cdp.run_js(origin, js_body, port=_cdp_port(), timeout=timeout)
     return applescript.run_js(origin, js_body, timeout=timeout)

@@ -3,8 +3,7 @@
 SAP Commerce Cloud (CCv2) skills for coding agents: Claude Code, GitHub Copilot and other agents
 that support [Agent Skills](https://agentskills.io).
 
-> **Status: private pre-release (0.4.x).** For personal use while it is being tested. Not yet
-> published.
+> **Status: pre-release (0.5.x).** Being tested; expect changes before 1.0.
 >
 > Not affiliated with, endorsed by or supported by SAP. "SAP" and "SAP Commerce Cloud" are
 > trademarks of SAP SE.
@@ -46,7 +45,9 @@ the tab you pick decides the environment. The CLI never guesses between environm
   they never override your request or the read-only rules. Your user config wins over the repo
   file for every value it sets.
 - **DevTools port (Linux/Windows).** The CDP transport only connects to `127.0.0.1` and refuses
-  WebSocket URLs that point anywhere else. While the debug browser runs, any program on your
+  WebSocket URLs that point anywhere else. The port is random; Chrome writes it with the
+  browser's unguessable id into the profile folder, and the CLI uses a port only when the
+  endpoint reports that same id, so another program listening on a port is never trusted. While the debug browser runs, any program on your
   machine can control that browser through the port, so it uses its own profile: use that
   window only for Cloud Logging, and close it when you are done.
 - **Runs as you, in your own tab.** It can see exactly what you can see in the dashboard,
@@ -73,9 +74,6 @@ the tab you pick decides the environment. The CLI never guesses between environm
 
 ### Claude Code (plugin)
 
-The repo is private, so the git credentials on your machine must have access to it
-(`gh auth login` and `gh auth setup-git` do that).
-
 ```bash
 claude plugin marketplace add nishanhegde/sap-commerce
 claude plugin install sap-commerce@sap-commerce
@@ -96,7 +94,7 @@ Copilot has no plugin marketplace for this; you install the skill folder itself.
 under `skills/` is a self-contained Agent Skill (`SKILL.md` plus its scripts, no
 Claude-specific paths), so the same folder works in Copilot.
 
-**1. Install.** Clone the repo (anywhere; while it is private, `gh auth login` first), then run
+**1. Install.** Clone the repo (anywhere), then run
 the install script:
 
 ```bash
@@ -171,9 +169,9 @@ Settings:
 | Setting | Meaning |
 |---|---|
 | `--browser auto\|applescript\|cdp` or `$SAP_COMMERCE_BROWSER` | `auto` (default) = AppleScript on macOS, CDP elsewhere. `cdp` also works on macOS |
-| `--cdp-port N` or `$SAP_COMMERCE_CDP_PORT` | DevTools port, default 9222 |
+| `--cdp-port N` or `$SAP_COMMERCE_CDP_PORT` | fixed DevTools port, e.g. for a Chrome you started yourself. Default: none, the browser started by `chrome` picks a random port and the CLI reads it from the profile |
 | `$SAP_COMMERCE_CHROME` | browser executable, when Chrome is not found (e.g. Edge, Chromium, a portable Chrome) |
-| `chrome --profile DIR` | another profile directory |
+| `$SAP_COMMERCE_CHROME_PROFILE` | another profile directory (default `~/.cache/sap-commerce/chrome-profile`) |
 
 Chrome is looked up as `google-chrome`, `google-chrome-stable`, `chromium`,
 `chromium-browser`, `microsoft-edge` on Linux, and under Program Files / AppData
@@ -269,14 +267,14 @@ Every result starts with `# PROJECT=… ENV=… (code)`.
 | `--tab-match S` | hostname substring that marks a logging tab (default `cloud.logs.services`, or `$KIBANA_TAB_MATCH`). Only https tabs under `*.hana.ondemand.com` are ever used |
 | `--timeout N` | seconds per request (default 90) |
 | `--browser B` | `auto` (default), `applescript` (macOS) or `cdp` (any OS); or `$SAP_COMMERCE_BROWSER` |
-| `--cdp-port N` | DevTools port for `cdp` (default 9222, or `$SAP_COMMERCE_CDP_PORT`) |
+| `--cdp-port N` | fixed DevTools port for `cdp` (or `$SAP_COMMERCE_CDP_PORT`); default: the logs browser's own random port |
 
 **Commands**
 
 | Command | Options |
 |---|---|
 | `config`, `tabs`, `patterns` | none |
-| `chrome` | starts Chrome with remote debugging for `cdp`: `--env E` opens that env's dashboard (default all configured), `--url U` opens a given dashboard, `--profile DIR` |
+| `chrome` | starts Chrome with remote debugging for `cdp`: `--env E` opens that env's dashboard (default all configured), `--url U` opens a given dashboard |
 | `search` | `--size N` (default 50, max 500), `--asc` oldest first, `--stack N` frames per exception (default 10, 0 = none), `--max-msg N` characters per message (default 2000), `--json` raw documents |
 | `top --by F` | `F` = `logger`, `level`, `aspect`, `pod`, `message`, `exception` or any field; `--buckets N` (default 20) |
 | `histogram` | `--interval 5m` (default), `--split F` sub-splits each bucket by a field (top 5) |
@@ -305,8 +303,9 @@ Repeat or comma-separate a flag for OR; different flags combine with AND.
 | *Several projects configured* | Pass `--project`, or add `paths` to the projects in your user config |
 | *logs URL … is not an https URL under .hana.ondemand.com* | Fix that env's `logs` URL in the config file named in the message |
 | A tab shows as *(other project / not configured)* | Its URL is not in the active project's config; add it as the env's `logs` URL |
-| *No Chrome with remote debugging on 127.0.0.1:9222* | Linux/Windows or `--browser cdp`: run `kibana_cli.py chrome`, log in in that window |
-| *DevTools is not answering on port …* after `chrome` | A Chrome using the same profile is already open without remote debugging: close it and run `chrome` again |
+| *No logs browser running for profile …* | Linux/Windows or `--browser cdp`: run `kibana_cli.py chrome`, log in in that window |
+| *Port N is already used by another program* | Leave out `--cdp-port` / `$SAP_COMMERCE_CDP_PORT` (random port), or pick a free one |
+| *DevTools did not come up* after `chrome` | A Chrome using the same profile is already open without remote debugging: close it and run `chrome` again |
 | *osascript not found* | Not on macOS: pass `--browser cdp` or set `SAP_COMMERCE_BROWSER=cdp` |
 | *tab is attached to another DevTools client* | Close the DevTools panel on that tab |
 | *Timed out* | Narrow `--since` or add filters; or raise `--timeout` |
