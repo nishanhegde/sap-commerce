@@ -123,7 +123,7 @@ class QueryGuardTest(unittest.TestCase):
 
     def test_skill_recipes_pass(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-hac", "SKILL.md")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             recipes = [m for m in __import__("re").findall(r"`(SELECT [^`]+)`", f.read()) if "…" not in m]
         self.assertGreater(len(recipes), 5)
         for q in recipes:

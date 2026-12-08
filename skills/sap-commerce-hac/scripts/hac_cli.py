@@ -714,7 +714,7 @@ def cmd_chrome(args):
 
 def read_query(args):
     if args.file:
-        with open(args.file) as f:
+        with open(args.file, encoding="utf-8") as f:
             return f.read()
     if args.query == "-":
         return sys.stdin.read()
