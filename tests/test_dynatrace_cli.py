@@ -285,6 +285,7 @@ class TokenSetTest(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(projcfg, "load", return_value=self.CFG), mock.patch("sys.stdin", io.StringIO("")), \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", err), \
+                mock.patch.object(ts, "_dialog_command", return_value=["dialog"]), \
                 mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stdout="", stderr="User canceled")), \
                 mock.patch.object(ts, "set_token") as store:
             self.assertEqual(d.main(["token", "set"]), 2)
