@@ -7,6 +7,8 @@
   the start and the end of a long script, cuts long lines and makes control and invisible
   characters (bidi overrides, zero-width) visible; dialog programs are started by absolute
   path with a minimal environment; kdialog gets the message HTML-escaped.
+- Windows: the approval box opens on top of all windows (TopMost owner), not behind the
+  active one.
 
 ## 0.9.0 — 2026-12-08
 - `sap-commerce-hac`: new **write** commands `impex` (ImpEx import through HAC's ImpEx console)

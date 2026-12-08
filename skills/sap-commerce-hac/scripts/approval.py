@@ -22,8 +22,11 @@ TITLE = "sap-commerce HAC: approve write"
 _MAC_SCRIPT = ('button returned of (display dialog (system attribute "%s") with title "%s" '
                'buttons {"Cancel", "%s"} default button "Cancel" cancel button "Cancel" '
                'with icon caution giving up after 600)' % (_MSG_VAR, TITLE, RUN))
+# The owner window is TopMost, so the box opens above all windows instead of behind the
+# active one (Windows' focus-stealing prevention); Cancel (Button2) stays the default.
 _WIN_SCRIPT = ("Add-Type -AssemblyName System.Windows.Forms; "
-               "[System.Windows.Forms.MessageBox]::Show($env:%s, '%s', 'OKCancel', 'Warning', 'Button2')"
+               "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; "
+               "[System.Windows.Forms.MessageBox]::Show($owner, $env:%s, '%s', 'OKCancel', 'Warning', 'Button2')"
                % (_MSG_VAR, TITLE))
 
 HEAD_LINES, TAIL_LINES, LINE_CHARS = 20, 10, 160

@@ -414,6 +414,8 @@ class ApprovalTest(unittest.TestCase):
             self.assertNotIn(evil, " ".join(argv))
         self.assertIn('default button "Cancel"', approval._dialog_command("x", "darwin")[2])
         self.assertIn("Button2", approval._dialog_command("x", "win32")[-1])
+        self.assertIn("TopMost = $true", approval._dialog_command("x", "win32")[-1])
+        self.assertIn("Show($owner, $env:", approval._dialog_command("x", "win32")[-1])
 
     def test_linux_dialogs(self):
         with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
