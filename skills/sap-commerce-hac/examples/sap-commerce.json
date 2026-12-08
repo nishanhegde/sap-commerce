@@ -3,7 +3,8 @@
   "ownPackages": ["com.acme"],
   "notes": "Optional project rules shown to the agent, e.g. which log lines feed alerting.",
   "envs": {
-    "prod":  { "code": "p1", "logs": "https://dashboards-sf-<uuid>.cls-NN.cloud.logs.services.eu10.hana.ondemand.com" },
+    "prod":  { "code": "p1", "logs": "https://dashboards-sf-<uuid>.cls-NN.cloud.logs.services.eu10.hana.ondemand.com",
+               "dynatrace": "https://<cluster>.observability.cloud.sap/e/<environment id>" },
     "stage": { "code": "s1", "logs": "https://dashboards-sf-<uuid>.cls-NN.cloud.logs.services.eu10.hana.ondemand.com",
                "hac": "https://backoffice.<id>-<customer>-s1-public.model-t.cc.commerce.ondemand.com/hac" },
     "dev":   { "code": "d1" },

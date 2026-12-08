@@ -14,10 +14,13 @@ Schema (both files):
       "ownPackages": ["com.example"],         # optional: --ours filter, stack-frame highlighting
       "notes": "free text shown to the agent", # optional: project rules
       "envs": {"<env name>": {"code": "s1", "logs": "https://dashboards-sf-...",
-                              "hac": "https://backoffice.<...>.commerce.ondemand.com/hac"}}}}}
-Per env, `logs` is the Cloud Logging dashboard URL (`url` is accepted as an alias) and `hac` the
-HAC base URL (sap-commerce-hac skill). A repo file may only name HAC hosts under the CCv2 domain
-(`*.commerce.ondemand.com`); custom domains go in the user file, which is the user's own.
+                              "hac": "https://backoffice.<...>.commerce.ondemand.com/hac",
+                              "dynatrace": "https://<cluster>.observability.cloud.sap/e/<env id>"}}}}}
+Per env, `logs` is the Cloud Logging dashboard URL (`url` is accepted as an alias), `hac` the
+HAC base URL (sap-commerce-hac skill) and `dynatrace` the Dynatrace environment URL
+(sap-commerce-dynatrace skill). A repo file is not trusted with hosts: `logs` must be under
+*.hana.ondemand.com, `hac` under *.commerce.ondemand.com, `dynatrace` under SAP's or Dynatrace's
+domains; other hosts go in the user file, which is the user's own.
 A repo file may instead hold a single project: {"project": "<name>", "envs": {...}, ...}.
 With no config at all, environments are auto-detected from the open tabs.
 """
@@ -25,9 +28,23 @@ import json
 import os
 from urllib.parse import urlsplit
 
-from chrome_session.tabs import ALLOWED_HOST_SUFFIX, is_logging_url
-
+# Same rule as chrome_session.tabs.is_logging_url (kept here so config.py needs no browser code;
+# tests check the two agree).
+ALLOWED_HOST_SUFFIX = ".hana.ondemand.com"
 CCV2_HAC_HOST_SUFFIX = ".commerce.ondemand.com"
+DYNATRACE_REPO_HOST_SUFFIXES = (".observability.cloud.sap", ".live.dynatrace.com")
+
+
+def is_logging_url(url, match=""):
+    """True for an https URL whose hostname is under SAP's domain and contains `match`."""
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or "").lower()
+        p.port  # raises on a malformed port
+    except ValueError:
+        return False
+    return (p.scheme == "https" and host.endswith(ALLOWED_HOST_SUFFIX)
+            and (match or "").lower() in host)
 
 REPO_CONFIG = os.path.join(".claude", "sap-commerce.json")
 LEGACY_REPO_CONFIG = os.path.join(".claude", "sap-commerce-kibana-logs.json")
@@ -53,7 +70,7 @@ class ConfigError(Exception):
 
 def _read(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except OSError:
         return None
@@ -124,8 +141,8 @@ def load(cwd=None, user_path=None):
             "sources": [p for p in (repo_path, user_path if os.path.isfile(user_path) else None) if p]}
 
 
-def hac_base(url):
-    """(origin, path) of a HAC base URL such as https://host/hac; raise ValueError when unusable."""
+def https_base(url):
+    """(origin, path) of a base URL such as https://host/hac; raise ValueError when unusable."""
     p = urlsplit(url or "")
     host = (p.hostname or "").lower()
     port = p.port  # raises ValueError on a malformed port
@@ -134,13 +151,25 @@ def hac_base(url):
     return "https://%s%s" % (host, (":%d" % port) if port else ""), p.path.rstrip("/")
 
 
+hac_base = https_base
+
+
 def is_hac_url(url, trusted=False):
     """https HAC URL; from an untrusted source (repo file) only under the CCv2 domain."""
     try:
-        origin, _ = hac_base(url)
+        origin, _ = https_base(url)
     except ValueError:
         return False
     return trusted or urlsplit(origin).hostname.endswith(CCV2_HAC_HOST_SUFFIX)
+
+
+def is_dynatrace_url(url, trusted=False):
+    """https Dynatrace environment URL; from a repo file only under SAP's / Dynatrace's domains."""
+    try:
+        origin, _ = https_base(url)
+    except ValueError:
+        return False
+    return trusted or urlsplit(origin).hostname.endswith(DYNATRACE_REPO_HOST_SUFFIXES)
 
 
 def validate(projects, trusted=True, source=None):
@@ -159,6 +188,12 @@ def validate(projects, trusted=True, source=None):
                     pname, ename, hac, "a plain https URL" if trusted else
                     "an https URL under %s (custom domains belong in the user file)" % CCV2_HAC_HOST_SUFFIX,
                     where))
+            dt = (e or {}).get("dynatrace")
+            if dt and not is_dynatrace_url(dt, trusted):
+                raise ConfigError("Project '%s', env '%s': dynatrace URL %r is not %s%s" % (
+                    pname, ename, dt, "a plain https URL" if trusted else
+                    "an https URL under %s (other hosts belong in the user file)"
+                    % " or ".join(DYNATRACE_REPO_HOST_SUFFIXES), where))
 
 
 def _path_match_len(cwd, paths):

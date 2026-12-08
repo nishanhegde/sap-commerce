@@ -3,13 +3,14 @@
 Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. Skills, both
 through the user's logged-in Chrome tab, both read-only:
 **`sap-commerce-logs`** — search CCv2 logs (SAP Cloud Logging / OpenSearch Dashboards, "Kibana");
-**`sap-commerce-hac`** — FlexibleSearch in HAC. Must work in **Claude Code and GitHub Copilot**
+**`sap-commerce-hac`** — FlexibleSearch in HAC; **`sap-commerce-dynatrace`** — Dynatrace API v2
+with the user's read-only API token (no browser). Must work in **Claude Code and GitHub Copilot**
 (Agent Skills).
 
 Next: live-test HAC via CDP and on a `*.commerce.ondemand.com` host (zero-config); 1.0.0 + tag.
 
 ## Current state (2026-12-08)
-- Plugin `sap-commerce` v0.7.3, skills `sap-commerce-logs`, `sap-commerce-hac` → `sap-commerce:<skill>`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.8.0, skills `sap-commerce-logs`, `sap-commerce-hac`, `sap-commerce-dynatrace` → `sap-commerce:<skill>`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
@@ -31,7 +32,10 @@ skills/sap-commerce-logs/            SELF-CONTAINED Agent Skill (ships as-is to 
 skills/sap-commerce-hac/             SELF-CONTAINED: SKILL.md, scripts/hac_cli.py (config | tabs | chrome | query),
                                      + identical copies of config.py and chrome_session/
 tests/test_kibana_cli.py, test_cdp.py, test_hac_cli.py   unittest, offline (test_cdp: fake DevTools server)
-tests/test_shared_code.py            fails when the shared copies differ between skills
+skills/sap-commerce-dynatrace/       SELF-CONTAINED: SKILL.md, scripts/dynatrace_cli.py (config | token set|check|delete
+                                     | problems | problem | entities | metric | events), token_store.py, + config.py copy
+tests/test_dynatrace_cli.py          offline (fake opener; real Credential Manager round trip on Windows CI only)
+tests/test_shared_code.py            fails when the shared copies differ between skills (SHARED_BY_SKILL)
 install.sh                           symlink/copy skills for claude | copilot | --dest
 .github/workflows/test.yml           CI: 3.9 (ubuntu), 3.13 (macos, windows)
 README.md  CHANGELOG.md  LICENSE (MIT)
@@ -86,6 +90,17 @@ README.md  CHANGELOG.md  LICENSE (MIT)
   Personal-data columns masked + emails in any cell; secrets always; `name`/`displayName` too
   when the query reads Customer/User/Employee/Address/Principal*/Contact* types. No SQL console, scripting
   or ImpEx — never add them without an explicit decision.
+- **Dynatrace:** session auth is NOT possible: API v2 answers 401 to the web session, and the
+  internal `/e/<env>/rest/…` UI endpoints refuse requests without the UI's CSRF token
+  ("protected command", 499). Don't try to get around that (decided 2026-12-08); use the
+  token. Env key `dynatrace` = env URL (`https://<cluster>.observability.cloud.sap/e/<id>`;
+  repo file: only `*.observability.cloud.sap` / `*.live.dynatrace.com`). Token store account =
+  that exact URL, so a token is only sent to the URL it was stored for; env var
+  `SAP_COMMERCE_DYNATRACE_TOKEN_<ID>` keyed by env id. GET-only allow-list
+  (problems, problems/{id}, entities, metrics/query, events); redirects never followed;
+  token scrubbed from errors; `token set` asks via getpass on a TTY, else via a native dialog
+  (osascript / PowerShell Get-Credential / zenity|kdialog) so the agent can start it without
+  ever seeing the token (Windows/Linux dialogs untested live).
 
 ## Working rules
 - **No project/company specifics in the source** (names, URLs, packages). They belong in the
@@ -94,7 +109,8 @@ README.md  CHANGELOG.md  LICENSE (MIT)
 - Python 3.9+ compatible, **stdlib only**. macOS (AppleScript or CDP), Linux/Windows (CDP).
 - Each skill folder must stay self-contained (Copilot copies the folder). Shared code
   (`scripts/config.py`, `scripts/chrome_session/`) is copied per skill: edit it in
-  `sap-commerce-logs`, then copy to the other skills; `test_shared_code` enforces identity.
+  `sap-commerce-logs`, then copy to the other skills (dynatrace: config.py only);
+  `test_shared_code` enforces identity. config.py does not import chrome_session.
 - SKILL.md stays agent-neutral (no Claude-only variables/tools in instructions).
 - Tests: `python3 -m unittest discover -s tests` (3.9 check: `uv run --no-project --python 3.9 python -m unittest discover -s tests`).
 - Live smoke test (needs a logged-in Cloud Logging tab and Chrome *View → Developer → Allow

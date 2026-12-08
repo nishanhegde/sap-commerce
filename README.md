@@ -3,7 +3,7 @@
 SAP Commerce Cloud (CCv2) skills for coding agents: Claude Code, GitHub Copilot and other agents
 that support [Agent Skills](https://agentskills.io).
 
-> **Status: pre-release (0.7.x).** Being tested; expect changes before 1.0.
+> **Status: pre-release (0.8.x).** Being tested; expect changes before 1.0.
 >
 > Not affiliated with, endorsed by or supported by SAP. "SAP" and "SAP Commerce Cloud" are
 > trademarks of SAP SE.
@@ -12,10 +12,11 @@ that support [Agent Skills](https://agentskills.io).
 |---|---|
 | `sap-commerce-logs` | Read-only search of CCv2 logs in SAP Cloud Logging / OpenSearch Dashboards ("Kibana"), for any project and environment |
 | `sap-commerce-hac` | Read-only FlexibleSearch in HAC (the Administration Console): one `SELECT`, never committed, personal data hidden. See [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac) |
+| `sap-commerce-dynatrace` | Read-only Dynatrace: problems and root cause, service response time / failure rate / throughput, deployments and other events, with your own API token. See [Dynatrace](#dynatrace-sap-commerce-dynatrace) |
 
 Ask things like *"top errors on prod in the last hour"*, *"show stack traces from our code on
 stage"*, *"did the cronjob run tonight?"*, *"which build is deployed on stage?"* or
-*"is product 12345 in the online catalog on prod?"*.
+*"is product 12345 in the online catalog on prod?"* or *"any open Dynatrace problems on prod?"*.
 
 ## How it works
 
@@ -229,6 +230,53 @@ python3 $H --env prod query 'SELECT …' --dry-run                   # print the
   one the logs skill uses).
 - Status: live-tested on macOS (AppleScript) against a CCv2 stage HAC on a custom domain.
 
+## Dynatrace (sap-commerce-dynatrace)
+
+Dynatrace's API does not accept the web session, so this skill does not use the browser: Python
+calls the **Dynatrace API v2** directly over HTTPS with **your own API token**, one per
+environment. Works the same on macOS, Linux and Windows, in Claude Code and Copilot.
+
+**Setup, once per environment:**
+
+1. In Dynatrace: *Access tokens → Generate new token* with **read scopes only**:
+   `problems.read`, `entities.read`, `metrics.read`, `events.read`. Give it an expiry date.
+2. Add the environment URL (the Dynatrace tab's URL up to the environment id) to your user
+   config: `"prod": {"code": "p1", "dynatrace": "https://<cluster>.observability.cloud.sap/e/<environment id>"}`.
+3. Store the token: ask the agent (*"set up the Dynatrace token for prod"*) or run `token set`
+   yourself. Run by the agent, it opens a native password dialog on your screen (macOS dialog,
+   Windows credential prompt, zenity/kdialog on Linux); in a terminal it asks with hidden
+   input. The token goes straight into the password store and never through the chat.
+   ```bash
+   python3 skills/sap-commerce-dynatrace/scripts/dynatrace_cli.py --env prod token set
+   python3 skills/sap-commerce-dynatrace/scripts/dynatrace_cli.py --env prod token check
+   ```
+
+| Where the token is kept | |
+|---|---|
+| macOS | Keychain (service `sap-commerce-dynatrace`) |
+| Windows | Credential Manager (target `sap-commerce-dynatrace:<URL>`) |
+| Linux desktop | Secret Service / GNOME Keyring / KWallet, via `secret-tool` (package `libsecret-tools`); dialog via `zenity` or `kdialog` |
+| Linux headless (SSH, server, WSL without WSLg) | no keyring or dialog: set the environment variable, or run `token set` in a terminal |
+| any OS | environment variable `SAP_COMMERCE_DYNATRACE_TOKEN_<ENV ID>` (exact name shown by `config`), checked first |
+
+```bash
+D=skills/sap-commerce-dynatrace/scripts/dynatrace_cli.py
+python3 $D config                                        # envs, Dynatrace URLs, token stored or not
+python3 $D --env prod problems --open
+python3 $D --env prod problem P-12345                    # root cause, evidence, impact
+python3 $D --env prod entities --name api                # find a service
+python3 $D --env prod metric response-time --service api --since 6h --resolution 15m
+python3 $D --env prod events --type CUSTOM_DEPLOYMENT --since 2d
+```
+
+**Security:** GET only, on `problems`, `entities`, `metrics/query` and `events`. Each token is
+stored under the exact environment URL it belongs to and only ever sent there; redirects are
+not followed (they would carry the token elsewhere). The token is never printed, logged or put
+on a command line, and error messages are scrubbed of it. A repo config may only name
+Dynatrace hosts under `*.observability.cloud.sap` or `*.live.dynatrace.com`. The agent is told
+never to ask for a token in the chat; `token set` asks in a dialog instead. Network: same reach as the Dynatrace
+web UI (VPN); proxy via `HTTPS_PROXY`, company CA via `SSL_CERT_FILE`.
+
 ## Configuration (optional)
 
 Without configuration, each open dashboard tab is labelled automatically from its own logs: the
@@ -271,6 +319,7 @@ User file (several projects):
 ```
 
 - **`logs`** is the env's Cloud Logging dashboard URL. `url` is accepted as an older name for it.
+- **`dynatrace`** is the env's Dynatrace environment URL (used by `sap-commerce-dynatrace`).
 - **`hac`** is the env's HAC base URL (used by `sap-commerce-hac`). From a repo file only
   `*.commerce.ondemand.com` hosts are accepted; custom domains go in the user file.
 - **Project selection:** `--project`, else the repo file's project, else the longest matching

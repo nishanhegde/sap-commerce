@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-08 (pre-release)
+- **New skill `sap-commerce-dynatrace`:** read-only Dynatrace API v2 (`problems`, `problem`,
+  `entities`, `metric`, `events`) with the user's own read-only API token. The token is kept in
+  the macOS Keychain, Windows Credential Manager or Linux Secret Service (or an environment
+  variable), bound to its environment URL, never printed; `token set | check | delete`.
+  `token set` started by the agent opens a native password dialog, so no terminal is needed.
+- Config: new per-env key `dynatrace`. `config.py` no longer imports the browser code and reads
+  config files as UTF-8.
+
 ## 0.7.3 — 2026-12-08 (pre-release)
 - `sap-commerce-hac`: the query check is now a tokenizer and parser for a strict FlexibleSearch
   `SELECT` grammar instead of text patterns, after a third security review found more ways
