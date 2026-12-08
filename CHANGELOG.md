@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 — 2026-12-08 (pre-release)
+- `sap-commerce-hac`: new **write** commands `impex` (ImpEx import through HAC's ImpEx console)
+  and `groovy` (HAC scripting console; rolled back unless `--commit`). Each run needs an
+  explicit `--env` and the user's approval in a native dialog (macOS osascript, Windows
+  MessageBox, Linux zenity/kdialog; Cancel is the default) that shows the environment,
+  production warning, mode, sha256 and the start of the script. Without a screen the terminal
+  asks for the env name; without either the run is refused. No flag skips the approval.
+  ImpEx code execution (`#%` lines) is off unless `--enable-code-execution`. Emails in the
+  output are masked. `query` is unchanged and still read-only.
+
 ## 0.8.0 — 2026-12-08 (pre-release)
 - **New skill `sap-commerce-dynatrace`:** read-only Dynatrace API v2 (`problems`, `problem`,
   `entities`, `metric`, `events`) with the user's own read-only API token. The token is kept in

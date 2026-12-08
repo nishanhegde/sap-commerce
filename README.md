@@ -11,7 +11,7 @@ that support [Agent Skills](https://agentskills.io).
 | Skill | What it does |
 |---|---|
 | `sap-commerce-logs` | Read-only search of CCv2 logs in SAP Cloud Logging / OpenSearch Dashboards ("Kibana"), for any project and environment |
-| `sap-commerce-hac` | Read-only FlexibleSearch in HAC (the Administration Console): one `SELECT`, never committed, personal data hidden. See [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac) |
+| `sap-commerce-hac` | FlexibleSearch in HAC (the Administration Console), read-only: one `SELECT`, never committed, personal data hidden. Also ImpEx import and Groovy scripts, each run approved by you in a dialog. See [HAC](#hac-flexiblesearch-sap-commerce-hac) |
 | `sap-commerce-dynatrace` | Read-only Dynatrace: problems and root cause, service response time / failure rate / throughput, deployments and other events, with your own API token. See [Dynatrace](#dynatrace-sap-commerce-dynatrace) |
 
 Ask things like *"top errors on prod in the last hour"*, *"show stack traces from our code on
@@ -57,9 +57,10 @@ the tab you pick decides the environment. The CLI never guesses between environm
   nothing more. No credentials are read or stored.
 - **No telemetry.** Nothing leaves your machine except the queries to your own logging instance.
 - Logs can contain personal data. The skill tells the agent to quote only what an answer needs.
-- **HAC:** FlexibleSearch only (no SQL console, Groovy scripting or ImpEx), `commit=false`,
-  queries that are not a single plain `SELECT` refused, rows capped, personal data hidden.
-  Details in [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac).
+- **HAC:** FlexibleSearch is read-only (`commit=false`, queries that are not a single plain
+  `SELECT` refused, rows capped, personal data hidden). ImpEx import and Groovy scripts **write**:
+  each run needs an explicit environment and your click on *Run* in a dialog on your screen.
+  No SQL console. Details in [HAC FlexibleSearch](#hac-flexiblesearch-sap-commerce-hac).
 
 ## Requirements
 
@@ -229,6 +230,30 @@ python3 $H --env prod query 'SELECT …' --dry-run                   # print the
 - Linux/Windows: `hac_cli.py chrome` opens the configured HAC URLs in the debug browser (the same
   one the logs skill uses).
 - Status: live-tested on macOS (AppleScript) against a CCv2 stage HAC on a custom domain.
+
+### ImpEx import and Groovy (writes, approved per run)
+
+```bash
+python3 $H --env stage impex --file products.impex          # ImpEx import (always committed)
+python3 $H --env stage groovy --file check.groovy           # Groovy, transaction rolled back
+python3 $H --env stage groovy --file fix.groovy --commit    # Groovy, database changes kept
+```
+
+- **You approve every run.** The CLI opens a dialog on your screen (Cancel is the default)
+  with the environment (a production warning on prod), the mode, the script's sha256 and its
+  first 30 lines; it runs only when you click *Run*. The agent is told to show you the whole
+  script in the chat first. Without a screen (SSH) the terminal asks you to type the env name;
+  if there is neither, nothing runs. There is no flag or variable that skips the approval.
+- `--env` is required: a write never goes to an environment picked automatically.
+- ImpEx: `IMPORT_STRICT`, 1 thread and **code execution off** by default (`--relaxed`,
+  `--max-threads N`, `--legacy-mode`, `--enable-code-execution` to change). The result is HAC's
+  message plus the lines that failed; exit code 2 when HAC reports an error.
+- Groovy: rolled back by default. Rollback only undoes the database transaction: mails, files,
+  remote calls, cache changes or started cronjobs still happen. `--commit` keeps the changes.
+- `--dry-run` prints the request without asking or running it. Emails in the output are masked
+  unless `--show-personal-data`.
+- Status: Groovy (rollback) and a failing ImpEx live-tested on a CCv2 stage HAC (macOS); a
+  successful ImpEx import's message not yet seen live.
 
 ## Dynatrace (sap-commerce-dynatrace)
 

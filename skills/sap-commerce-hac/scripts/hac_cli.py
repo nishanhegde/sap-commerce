@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Read-only FlexibleSearch in SAP Commerce HAC through a logged-in Chrome tab.
+"""FlexibleSearch, ImpEx import and Groovy scripts in SAP Commerce HAC through a logged-in Chrome tab.
 
-Subcommands: config, tabs, chrome, query. Only the FlexibleSearch console is used: SELECT
-queries, never committed, row count capped. No SQL console, Groovy scripting or ImpEx.
+Subcommands: config, tabs, chrome, query, impex, groovy.
+  query   read-only: one FlexibleSearch SELECT (strict grammar), never committed, rows capped.
+  impex   WRITES: ImpEx import. groovy: runs a Groovy script (rolled back unless --commit).
+          Both need an explicit --env and the user's approval in a native dialog (approval.py)
+          for every run; nothing skips that. No SQL console.
 Personal data (emails, phone numbers, addresses, secrets) is hidden unless asked for.
 Browser transport: AppleScript on macOS, Chrome DevTools Protocol elsewhere (--browser).
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -14,6 +18,7 @@ import sys
 from urllib.parse import urlencode, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import approval  # noqa: E402
 import config as projcfg  # noqa: E402
 import chrome_session  # noqa: E402
 from chrome_session import ChromeSessionError, list_tab_urls, origin_of, run_js  # noqa: E402
@@ -24,6 +29,10 @@ MAX_ROWS = 1000
 MAX_QUERY = 20000
 PAGE = "/console/flexsearch"
 EXECUTE = "/console/flexsearch/execute"
+IMPEX_PAGE = "/console/impex/import"
+SCRIPT_PAGE = "/console/scripting"
+SCRIPT_EXECUTE = "/console/scripting/execute"
+MAX_SCRIPT = 200000
 ZERO_CONFIG_PATH = "/hac"
 
 NAMES = {"p": "prod", "s": "stage", "d": "dev"}
@@ -629,6 +638,171 @@ def execute(origin, path, form, timeout):
     return data
 
 
+# ---------- write actions: ImpEx import, Groovy (approved by the user per run) ----------
+
+# Same CSRF/login handling as _QUERY_JS, then one POST to a fixed console path. The ImpEx page
+# answers with HTML: the result is in #impexResultSuccess / #impexResultFailed (data-level =
+# notice | error, data-result = message; HAC's impex.js shows it the same way), details in <pre>.
+_WRITE_JS = '''
+var base=%(base)s;
+var p=new XMLHttpRequest();p.open("GET",base+%(page)s,false);p.send();
+var pageUrl=location.origin+base+%(page)s;
+if(p.status!==200||(p.responseURL&&p.responseURL.indexOf(pageUrl)!==0)){return {login:true,status:p.status};}
+var doc=new DOMParser().parseFromString(p.responseText,"text/html");
+var t=doc.querySelector('meta[name="_csrf"]'),h=doc.querySelector('meta[name="_csrf_header"]');
+if(!t){return {login:true,status:p.status};}
+var hn=(h&&/^[A-Za-z0-9-]+$/.test(h.content))?h.content:"X-CSRF-TOKEN";
+var x=new XMLHttpRequest();x.open("POST",base+%(post)s,false);
+x.setRequestHeader("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+x.setRequestHeader("Accept",%(accept)s);
+x.setRequestHeader(hn,t.content);
+x.send(%(form)s);
+if(%(accept)s==="application/json"){var r;try{r=JSON.parse(x.responseText);}catch(e){r=x.responseText.slice(0,4000);}
+return {status:x.status,body:r};}
+var d=new DOMParser().parseFromString(x.responseText,"text/html");
+var e=d.querySelector("#impexResultSuccess,#impexResultFailed");
+var txt=function(n){return (n&&n.textContent||"").replace(/[ \\t]+/g," ").replace(/\\n\\s*\\n+/g,"\\n").trim();};
+var pres=[].slice.call(d.querySelectorAll("pre")).map(txt).filter(function(v){return v;});
+return {status:x.status,body:{found:!!e,level:e&&e.getAttribute("data-level"),result:e&&e.getAttribute("data-result"),
+text:txt(e).slice(0,20000),pre:pres.join("\\n---\\n").slice(0,20000),page:e?"":txt(d.body).slice(0,4000)}};
+'''
+WRITE_ACTIONS = {  # action -> (page for the CSRF token, POST path, Accept)
+    "impex": (IMPEX_PAGE, IMPEX_PAGE, "text/html"),
+    "groovy": (SCRIPT_PAGE, SCRIPT_EXECUTE, "application/json"),
+}
+
+
+def read_script(args):
+    if args.file:
+        with open(args.file, encoding="utf-8") as f:
+            text = f.read()
+    elif args.script == "-":
+        text = sys.stdin.read()
+    elif args.script:
+        text = args.script
+    else:
+        raise CliError("Give the script as an argument, '-' for stdin, or --file")
+    if not text.strip():
+        raise CliError("The script is empty")
+    if len(text) > MAX_SCRIPT:
+        raise CliError("The script is longer than %d characters; split it" % MAX_SCRIPT)
+    return text
+
+
+def impex_form(script, args):
+    form = {"scriptContent": script, "validationEnum": "IMPORT_RELAXED" if args.relaxed else "IMPORT_STRICT",
+            "maxThreads": str(args.max_threads), "encoding": "UTF-8",
+            "_legacyMode": "on", "_enableCodeExecution": "on", "_distributedMode": "on", "_sldEnabled": "on"}
+    if not 1 <= args.max_threads <= 16:
+        raise CliError("--max-threads must be 1..16")
+    if args.legacy_mode:
+        form["legacyMode"] = "true"
+    if args.enable_code_execution:
+        form["enableCodeExecution"] = "true"
+    return form
+
+
+def groovy_form(script, args):
+    return {"script": script, "scriptType": "groovy", "commit": "true" if args.commit else "false"}
+
+
+def build_write_js(action, path, form):
+    page, post, accept = WRITE_ACTIONS[action]
+    return _WRITE_JS % {"base": json.dumps(path), "page": json.dumps(page), "post": json.dumps(post),
+                        "accept": json.dumps(accept), "form": json.dumps(urlencode(form))}
+
+
+def is_production(lbl):
+    return lbl["name"].lower() in ("prod", "production") or lbl["code"].lower().startswith("p")
+
+
+def approval_message(action, script, form, lbl, args, target):
+    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()[:16]
+    head = []
+    if is_production(lbl):
+        head.append("*** PRODUCTION ***")
+    if action == "impex":
+        head.append("ImpEx IMPORT (writes and commits data)")
+        head.append("mode %s, code execution in ImpEx %s%s" % (
+            form["validationEnum"], "ON" if form.get("enableCodeExecution") else "off",
+            ", legacy mode" if form.get("legacyMode") else ""))
+    else:
+        head.append("Groovy script, %s" % ("COMMIT: database changes are kept" if form["commit"] == "true"
+                                            else "rollback: database changes are undone; other side "
+                                                 "effects (mails, files, calls, caches) are not"))
+    head.append("on %s" % args.env_desc)
+    head.append("HAC: %s" % target)
+    head.append("script: %d lines, sha256 %s" % (len(script.splitlines()), digest))
+    return "\n".join(head) + "\n\n" + approval.preview(script), digest
+
+
+def _mask_text(text, show_personal):
+    text = text if isinstance(text, str) else json.dumps(text)
+    return text if show_personal else _EMAIL_RE.sub("<email>", text)
+
+
+def format_write_result(action, res, args):
+    """Lines to print and whether the action failed."""
+    data = res.get("body")
+    if res.get("status") != 200 or not isinstance(data, dict):
+        raise CliError("HTTP %s: %s" % (res.get("status"), str(data)[:1500]))
+    sp = args.show_personal_data
+    if action == "groovy":
+        failed = bool(data.get("stacktraceText"))
+        lines = ["# result: %s" % _mask_text(data.get("executionResult") or "", sp)]
+        if data.get("outputText"):
+            lines += ["# output:", _mask_text(data["outputText"], sp)]
+        if failed:
+            lines += ["# ERROR:", _mask_text(data["stacktraceText"], sp)[:8000]]
+        return lines, failed
+    if not data.get("found"):
+        return (["# HAC returned no import result (nothing to import, or another HAC version); page text:",
+                 _mask_text(data.get("page") or "", sp)], True)
+    level = (data.get("level") or "").lower()
+    failed = level != "notice"
+    lines = ["# result: %s%s" % (level or "?", (": " + _mask_text(data["result"], sp)) if data.get("result") else "")]
+    for key in ("text", "pre"):
+        if data.get(key) and data[key] != data.get("result"):
+            lines.append(_mask_text(data[key], sp))
+    return lines, failed
+
+
+def run_write(action, args):
+    script = read_script(args)
+    form = impex_form(script, args) if action == "impex" else groovy_form(script, args)
+    if args.dry_run:
+        print(json.dumps(form, indent=2))
+        return
+    if not args.env:
+        raise CliError("%s writes: pass --env explicitly (it is never picked automatically)" % action)
+    project, (mine, _) = open_hacs(args)
+    origin, path, lbl = choose_env(mine, args.env, project, args.project_name)
+    args.env_desc = describe(lbl, args.project_name)
+    message, digest = approval_message(action, script, form, lbl, args, origin + path)
+    print("# asking the user to approve %s on %s (sha256 %s) …" % (action, args.env_desc, digest), flush=True)
+    try:
+        approval.ask(message, lbl["name"])
+    except approval.ApprovalError as e:
+        raise CliError(str(e))
+    res = run_js(origin, build_write_js(action, path, form), timeout=args.timeout)
+    if res.get("login") or res.get("status") in (401, 403):
+        raise CliError("HAC session expired or not logged in (HTTP %s); nothing was run. Reload the HAC "
+                       "tab in Chrome and log in again." % res.get("status"))
+    lines, failed = format_write_result(action, res, args)
+    print("# %s  %s  approved, sha256 %s" % (args.env_desc, action, digest))
+    print("\n".join(lines))
+    if failed:
+        raise CliError("%s reported an error (see above)" % action)
+
+
+def cmd_impex(args):
+    run_write("impex", args)
+
+
+def cmd_groovy(args):
+    run_write("groovy", args)
+
+
 # ---------- formatting ----------
 
 def _cell(v, max_cell):
@@ -767,6 +941,24 @@ def build_parser():
                    help="do not hide emails, names, phones, addresses (secrets stay hidden)")
     q.add_argument("--dry-run", action="store_true", help="print the request, do not run it")
     q.set_defaults(fn=cmd_query)
+
+    def write_parser(name, help_text, fn):
+        w = sub.add_parser(name, help=help_text)
+        w.add_argument("script", nargs="?", help="the script, or '-' to read stdin")
+        w.add_argument("--file", help="read the script from a file")
+        w.add_argument("--show-personal-data", action="store_true", help="do not hide emails in the output")
+        w.add_argument("--dry-run", action="store_true", help="print the request; no approval, nothing run")
+        w.set_defaults(fn=fn)
+        return w
+
+    i = write_parser("impex", "ImpEx import (WRITES; the user approves each run in a dialog)", cmd_impex)
+    i.add_argument("--relaxed", action="store_true", help="validation mode IMPORT_RELAXED (default IMPORT_STRICT)")
+    i.add_argument("--legacy-mode", action="store_true", help="HAC's 'legacy mode'")
+    i.add_argument("--enable-code-execution", action="store_true",
+                   help="allow BeanShell/Groovy (#%% lines) inside the ImpEx (off by default)")
+    i.add_argument("--max-threads", type=int, default=1, help="import threads 1..16 (default 1)")
+    g = write_parser("groovy", "run a Groovy script (the user approves each run in a dialog)", cmd_groovy)
+    g.add_argument("--commit", action="store_true", help="keep database changes (default: rolled back)")
     return ap
 
 
@@ -779,6 +971,7 @@ def main(argv=None):
         chrome_session.configure(browser, args.cdp_port)
         args.fn(args)
     except (CliError, ChromeSessionError, projcfg.ConfigError, OSError) as e:
+        sys.stdout.flush()
         print("ERROR: %s" % e, file=sys.stderr)
         return 2
     return 0

@@ -296,5 +296,157 @@ class CliTest(unittest.TestCase):
             self.assertEqual(h.main(["query", "DELETE FROM {Product}", "--dry-run"]), 2)
 
 
+import io  # noqa: E402
+import approval  # noqa: E402
+
+
+class WriteTest(unittest.TestCase):
+    """impex / groovy: explicit --env, user approval, fixed console paths."""
+
+    def run_cli(self, argv, approve=True, result=None, tabs=(PROD + "/hac", STAGE + "/hac")):
+        result = result or {"status": 200, "body": {"found": True, "level": "notice",
+                                                     "result": "Import finished successfully", "text": "", "pre": ""}}
+        ask = mock.Mock(side_effect=None if approve else approval.ApprovalError("Not approved in the dialog"))
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(h, "list_tab_urls", return_value=list(tabs)), \
+                mock.patch.object(h.projcfg, "load", return_value={"projects": {}, "sources": []}), \
+                mock.patch.object(h.approval, "ask", ask), \
+                mock.patch.object(h, "run_js", return_value=result) as run, \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = h.main(argv)
+        return code, out.getvalue(), err.getvalue(), ask, run
+
+    def test_env_required(self):
+        code, _, err, ask, run = self.run_cli(["impex", "INSERT_UPDATE Product;code[unique=true]\n;x"])
+        self.assertEqual(code, 2)
+        self.assertIn("--env", err)
+        ask.assert_not_called()
+        run.assert_not_called()
+
+    def test_not_approved_runs_nothing(self):
+        code, _, err, ask, run = self.run_cli(["--env", "prod", "impex", "REMOVE Product;code\n;x"], approve=False)
+        self.assertEqual(code, 2)
+        self.assertIn("Not approved", err)
+        ask.assert_called_once()
+        run.assert_not_called()
+
+    def test_impex_approved(self):
+        code, out, _, ask, run = self.run_cli(["--env", "prod", "impex", "INSERT_UPDATE Product;code[unique=true]\n;x"])
+        self.assertEqual(code, 0)
+        message, env_name = ask.call_args[0]
+        self.assertIn("*** PRODUCTION ***", message)
+        self.assertIn("ImpEx IMPORT", message)
+        self.assertIn("code execution in ImpEx off", message)
+        self.assertIn("INSERT_UPDATE Product", message)
+        self.assertEqual(env_name, "prod")
+        self.assertEqual(run.call_args[0][0], PROD)
+        js = run.call_args[0][1]
+        self.assertIn('"/console/impex/import"', js)
+        self.assertIn("IMPORT_STRICT", js)
+        self.assertNotIn("enableCodeExecution%3Dtrue", js)
+        self.assertNotIn("enableCodeExecution=true", js)
+        self.assertIn("Import finished successfully", out)
+
+    def test_impex_error_exit_code(self):
+        res = {"status": 200, "body": {"found": True, "level": "error", "result": "Import has encountered problems",
+                                        "text": "", "pre": "line 2: unknown attribute foo"}}
+        code, out, _, _, _ = self.run_cli(["--env", "stage", "impex", "x"], result=res)
+        self.assertEqual(code, 2)
+        self.assertIn("unknown attribute foo", out)
+
+    def test_groovy_rollback_by_default(self):
+        res = {"status": 200, "body": {"executionResult": "42", "outputText": "mail a@b.com", "stacktraceText": ""}}
+        code, out, _, ask, run = self.run_cli(["--env", "stage", "groovy", "println 42"], result=res)
+        self.assertEqual(code, 0)
+        self.assertNotIn("PRODUCTION", ask.call_args[0][0])
+        self.assertIn("rollback", ask.call_args[0][0])
+        js = run.call_args[0][1]
+        self.assertIn('"/console/scripting/execute"', js)
+        self.assertIn("commit=false", js)
+        self.assertIn("<email>", out)
+        self.assertNotIn("a@b.com", out)
+
+    def test_groovy_commit_and_stacktrace(self):
+        res = {"status": 200, "body": {"executionResult": "", "outputText": "", "stacktraceText": "NPE"}}
+        code, out, _, ask, run = self.run_cli(["--env", "stage", "groovy", "x", "--commit"], result=res)
+        self.assertEqual(code, 2)
+        self.assertIn("COMMIT", ask.call_args[0][0])
+        self.assertIn("commit=true", run.call_args[0][1])
+        self.assertIn("NPE", out)
+
+    def test_login_expired(self):
+        code, _, err, _, _ = self.run_cli(["--env", "stage", "groovy", "x"], result={"login": True, "status": 200})
+        self.assertEqual(code, 2)
+        self.assertIn("nothing was run", err)
+
+    def test_dry_run_needs_no_approval(self):
+        code, out, _, ask, run = self.run_cli(["impex", "x", "--dry-run", "--enable-code-execution"])
+        self.assertEqual(code, 0)
+        self.assertIn('"enableCodeExecution": "true"', out)
+        ask.assert_not_called()
+        run.assert_not_called()
+
+    def test_empty_script(self):
+        code, _, err, ask, _ = self.run_cli(["--env", "stage", "groovy", "  "])
+        self.assertEqual(code, 2)
+        ask.assert_not_called()
+
+
+class ApprovalTest(unittest.TestCase):
+    def test_dialog_scripts_are_fixed_text(self):
+        evil = '" & do shell script "rm -rf ~" & "\'; Remove-Item -Recurse ~; \''
+        for platform in ("darwin", "win32"):
+            argv = approval._dialog_command(evil, platform)
+            self.assertNotIn(evil, " ".join(argv))
+        self.assertIn('default button "Cancel"', approval._dialog_command("x", "darwin")[2])
+        self.assertIn("Button2", approval._dialog_command("x", "win32")[-1])
+
+    def test_linux_dialogs(self):
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), mock.patch.object(approval.shutil, "which",
+                                                                                return_value="/usr/bin/zenity"):
+            argv = approval._dialog_command("<b>x</b>", "linux")
+            self.assertIn("--no-markup", argv)
+            self.assertIn("--default-cancel", argv)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(approval._dialog_command("x", "linux"))
+
+    def proc(self, code, out):
+        return mock.Mock(returncode=code, stdout=out)
+
+    def test_dialog_answers(self):
+        for out, code, ok in [("Run\n", 0, True), ("", 0, False), ("Cancel", 1, False)]:
+            with mock.patch.object(approval, "_dialog_command", return_value=["osascript"]), \
+                    mock.patch.object(approval.subprocess, "run", return_value=self.proc(code, out)):
+                if ok:
+                    approval.ask("m", "prod")
+                else:
+                    with self.assertRaises(approval.ApprovalError):
+                        approval.ask("m", "prod")
+
+    def tty(self, text, is_tty=True):
+        f = io.StringIO(text)
+        f.isatty = lambda: is_tty
+        return f
+
+    def test_terminal_needs_env_name(self):
+        with mock.patch.object(approval, "_dialog_command", return_value=None):
+            approval.ask("m", "prod", stdin=self.tty("prod\n"), stderr=self.tty(""))
+            for answer in ("y\n", "yes\n", "\n"):
+                with self.assertRaises(approval.ApprovalError):
+                    approval.ask("m", "prod", stdin=self.tty(answer), stderr=self.tty(""))
+
+    def test_no_screen_no_terminal_refused(self):
+        with mock.patch.object(approval, "_dialog_command", return_value=None):
+            with self.assertRaisesRegex(approval.ApprovalError, "Cannot ask"):
+                approval.ask("m", "prod", stdin=self.tty("prod\n", False), stderr=self.tty(""))
+
+    def test_preview_is_cut(self):
+        text = "\n".join("line %d" % i for i in range(100))
+        p = approval.preview(text)
+        self.assertIn("line 29", p)
+        self.assertNotIn("line 30", p)
+        self.assertIn("100 lines", p)
+
+
 if __name__ == "__main__":
     unittest.main()

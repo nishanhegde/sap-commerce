@@ -1,16 +1,16 @@
 # sap-commerce — Claude Code plugin / Agent Skills for SAP Commerce Cloud
 
 Personal repo, **public on GitHub** (`nishanhegde/sap-commerce`), pre-release. Skills, both
-through the user's logged-in Chrome tab, both read-only:
+through the user's logged-in Chrome tab:
 **`sap-commerce-logs`** — search CCv2 logs (SAP Cloud Logging / OpenSearch Dashboards, "Kibana");
-**`sap-commerce-hac`** — FlexibleSearch in HAC; **`sap-commerce-dynatrace`** — Dynatrace API v2
+**`sap-commerce-hac`** — FlexibleSearch in HAC (read-only) + ImpEx import / Groovy (writes, user-approved per run); **`sap-commerce-dynatrace`** — Dynatrace API v2
 with the user's read-only API token (no browser). Must work in **Claude Code and GitHub Copilot**
 (Agent Skills).
 
 Next: live-test HAC via CDP and on a `*.commerce.ondemand.com` host (zero-config); 1.0.0 + tag.
 
 ## Current state (2026-12-08)
-- Plugin `sap-commerce` v0.8.0, skills `sap-commerce-logs`, `sap-commerce-hac`, `sap-commerce-dynatrace` → `sap-commerce:<skill>`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.9.0, skills `sap-commerce-logs`, `sap-commerce-hac`, `sap-commerce-dynatrace` → `sap-commerce:<skill>`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
@@ -88,8 +88,16 @@ README.md  CHANGELOG.md  LICENSE (MIT)
   Live-tested 0.7.0 on stage (custom domain, AppleScript): response = {headers, resultList,
   resultCount, executionTime, exception, query, …}; COUNT columns have an empty header (→ colN).
   Personal-data columns masked + emails in any cell; secrets always; `name`/`displayName` too
-  when the query reads Customer/User/Employee/Address/Principal*/Contact* types. No SQL console, scripting
-  or ImpEx — never add them without an explicit decision.
+  when the query reads Customer/User/Employee/Address/Principal*/Contact* types. No SQL console —
+  never add it without an explicit decision.
+- **HAC writes (decided 2026-12-08, 0.9.0):** `impex` (POST `<base>/console/impex/import`, form
+  as HAC's page: scriptContent, validationEnum, maxThreads, encoding, Spring `_x=on` checkbox
+  markers; result in `#impexResultSuccess|#impexResultFailed` data-level/data-result + `<pre>`)
+  and `groovy` (POST `<base>/console/scripting/execute`: script, scriptType=groovy, commit;
+  JSON executionResult/outputText/stacktraceText). Explicit `--env` required. Every run goes
+  through `approval.ask` (scripts/approval.py, HAC only): native dialog with Cancel default,
+  message via env var (never script source); terminal fallback needs the env name typed; else
+  refused. Never add a --yes flag, env var or other bypass. ImpEx code execution off by default.
 - **Dynatrace:** session auth is NOT possible: API v2 answers 401 to the web session, and the
   internal `/e/<env>/rest/…` UI endpoints refuse requests without the UI's CSRF token
   ("protected command", 499). Don't try to get around that (decided 2026-12-08); use the

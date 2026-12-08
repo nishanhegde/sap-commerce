@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "SAP Commerce Cloud (CCv2) skills for coding agents",
-    "version": "0.8.0"
+    "version": "0.9.0"
   },
   "plugins": [
     {
       "name": "sap-commerce",
       "source": "./",
-      "description": "SAP Commerce Cloud (CCv2) skills for coding agents. Read-only: log search in Cloud Logging / OpenSearch Dashboards (Kibana) and FlexibleSearch in HAC through your logged-in Chrome tab; Dynatrace problems, metrics and events with your API token",
-      "version": "0.8.0"
+      "description": "SAP Commerce Cloud (CCv2) skills for coding agents: read-only log search in Cloud Logging / OpenSearch Dashboards (Kibana) and FlexibleSearch in HAC through your logged-in Chrome tab, plus ImpEx import and Groovy in HAC approved by you per run; read-only Dynatrace problems, metrics and events with your API token",
+      "version": "0.9.0"
     }
   ]
 }
