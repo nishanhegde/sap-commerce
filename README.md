@@ -208,11 +208,15 @@ python3 $H --env prod query 'SELECT …' --dry-run                   # print the
   `commit=false` and an empty SQL field. The query must be one `SELECT`: `;`, comments,
   `INSERT`/`UPDATE`/`DELETE`/DDL keywords, `INTO`, `FOR UPDATE` and similar are refused before
   anything is sent (string literals and `{type/attribute}` names are not checked, so
-  `WHERE {code} = 'delete'` is fine). Rows: `--max-rows`, default 100, max 1000.
+  `WHERE {code} = 'delete'` is fine). Function calls must be on an allow-list (aggregates,
+  string and date functions); backslashes, quoted identifiers and `@` variables are refused.
+  Rows: `--max-rows`, default 100, max 1000.
 - **Personal data hidden:** columns such as email, first/last name, phone, street, postal code,
   IBAN and card numbers show `<hidden>`, and email addresses in any cell show `<email>`.
   `--show-personal-data` turns that off (the skill tells the agent to use it only when you ask);
-  passwords, tokens and secrets stay hidden regardless.
+  passwords, tokens and secrets stay hidden regardless and cannot be selected. Personal
+  attributes may only be selected as a plain `{attr}` column (no alias or expression), so the
+  masking always sees them.
 - **Login:** your HAC session. When it has expired, the CLI says so; log in again in the tab.
   Every query runs as your HAC user and appears in HAC's own logs.
 - **Environments:** add `hac` per environment in the config (below), or leave it out: open HAC

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1 — 2026-12-08 (pre-release)
+- `sap-commerce-hac` hardening (from a security review of 0.7.0):
+  - Backslashes are refused (on MySQL `\'` does not end a string, so a statement could hide
+    inside what looks like a literal).
+  - Function calls are checked against an allow-list (aggregates, string and date functions);
+    `{…}` must be a plain type/attribute reference; quoted identifiers and `@` variables refused.
+  - Secret attributes (password, token, …) can no longer be selected at all; personal attributes
+    only as a plain column, so an alias or expression (`{email} AS x`, `LOWER({email})`) cannot
+    get around the masking. `--show-personal-data` allows them.
+
 ## 0.7.0 — 2026-12-08 (pre-release)
 - **New skill `sap-commerce-hac`:** read-only FlexibleSearch in HAC through the logged-in HAC
   tab (`hac_cli.py config | tabs | chrome | query`). One `SELECT` only, `commit=false`, rows

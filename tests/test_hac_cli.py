@@ -46,6 +46,52 @@ class QueryGuardTest(unittest.TestCase):
             with self.assertRaises(h.CliError, msg=q):
                 h.check_query(q)
 
+    def test_backslash_refused(self):
+        # MySQL reads '\' ' as one literal: the "; DROP" would be code there.
+        with self.assertRaisesRegex(h.CliError, "backslash"):
+            h.check_query("SELECT {pk} FROM {Product} WHERE {code} = '\\' ' ; DROP TABLE x '")
+
+    def test_function_allow_list(self):
+        for q in ["SELECT COUNT({pk}), MAX({modifiedtime}) FROM {Product}",
+                  "SELECT LOWER({code}) FROM {Product} WHERE {code} IN ('a', 'b') AND ({x} = 1 OR {y} = 2)",
+                  "SELECT {pk} FROM {Product} WHERE EXISTS ({{ SELECT {pk} FROM {Product} }})"]:
+            h.check_query(q)
+        for q in ["SELECT xp_cmdshell('dir') FROM {Product}",
+                  "SELECT {pk} FROM {Product} WHERE {pk} = dbo.fn(1)",
+                  "SELECT NEXT VALUE FOR seq, OPENROWSET('x') FROM {Product}",
+                  "SELECT LOAD_FILE('/etc/passwd') FROM {Product}",
+                  "SELECT [pk] FROM {Product}",
+                  "SELECT @@version FROM {Product}",
+                  "SELECT {pk} FROM {Product} WHERE {code(1)} = 1",
+                  "SELECT {pk} FROM {Product} WHERE {x; y} = 1"]:
+            with self.assertRaises(h.CliError, msg=q):
+                h.check_query(q)
+
+    def test_selected_secrets_and_personal(self):
+        for q in ["SELECT {encodedPassword} FROM {User}", "SELECT {u.password} AS x FROM {User AS u}",
+                  "SELECT LOWER({token}) FROM {OAuthAccessToken}"]:
+            with self.assertRaisesRegex(h.CliError, "secrets", msg=q):
+                h.check_query(q, show_personal=True)
+        for q in ["SELECT {email} AS x FROM {Customer}", "SELECT LOWER({c.email}) FROM {Customer AS c}",
+                  "SELECT {pk}, CONCAT({firstname}, {lastname}) FROM {Address}",
+                  "SELECT {c.name} AS n FROM {Customer AS c}",
+                  "SELECT ({{ SELECT MAX({email}) FROM {Customer} }}) FROM {Product}"]:
+            with self.assertRaisesRegex(h.CliError, "plain column", msg=q):
+                h.check_query(q)
+            h.check_query(q, show_personal=True)
+        for q in ["SELECT {pk}, {email}, {c.firstname} FROM {Customer AS c}",
+                  "SELECT {pk} FROM {Customer} WHERE {email} = 'a@b.cd'",
+                  "SELECT {p.name} AS n FROM {Product AS p}"]:
+            h.check_query(q)
+
+    def test_skill_recipes_pass(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-hac", "SKILL.md")
+        with open(path) as f:
+            recipes = [m for m in __import__("re").findall(r"`(SELECT [^`]+)`", f.read())]
+        self.assertGreater(len(recipes), 5)
+        for q in recipes:
+            h.check_query(q.replace("<code>", "1").replace("<part>", "x"))
+
     def test_form_never_commits(self):
         f = h.build_form("SELECT {pk} FROM {Product}", 10, "admin", "en")
         self.assertEqual((f["commit"], f["sqlQuery"], f["maxCount"]), ("false", "", "10"))

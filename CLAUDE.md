@@ -9,7 +9,7 @@ through the user's logged-in Chrome tab, both read-only:
 Next: live-test HAC via CDP and on a `*.commerce.ondemand.com` host (zero-config); 1.0.0 + tag.
 
 ## Current state (2026-12-08)
-- Plugin `sap-commerce` v0.7.0, skills `sap-commerce-logs`, `sap-commerce-hac` → `sap-commerce:<skill>`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.7.1, skills `sap-commerce-logs`, `sap-commerce-hac` → `sap-commerce:<skill>`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
@@ -75,7 +75,10 @@ README.md  CHANGELOG.md  LICENSE (MIT)
   the hostname (`-p1-public.`). In the tab: GET `<base>/console/flexsearch` for the CSRF meta
   (also detects login redirect), then POST `<base>/console/flexsearch/execute` (form:
   flexibleSearchQuery, sqlQuery="", maxCount, user, locale, dataSource, commit=false).
-  `check_query`: one SELECT, no `;`/comments/write keywords outside literals and `{…}` names.
+  `check_query`: one SELECT; no backslash, `;`, comments, write keywords, quoted identifiers or
+  `@` variables; every `word(` must be on SAFE_FUNCTIONS/PAREN_KEYWORDS (allow-list); innermost
+  `{…}` must be a plain name. Select list: secret attributes refused, personal ones only as a
+  bare `{attr}` (so header masking sees them) unless `--show-personal-data`.
   Live-tested 0.7.0 on stage (custom domain, AppleScript): response = {headers, resultList,
   resultCount, executionTime, exception, query, …}; COUNT columns have an empty header (→ colN).
   Personal-data columns masked + emails in any cell; secrets always; `name`/`displayName` too

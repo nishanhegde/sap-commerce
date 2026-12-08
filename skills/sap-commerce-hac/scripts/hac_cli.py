@@ -44,15 +44,80 @@ FORBIDDEN_WORDS = ("insert", "update", "delete", "merge", "upsert", "drop", "alt
 _FORBIDDEN_RE = re.compile(r"\b(%s)\b" % "|".join(FORBIDDEN_WORDS), re.I)
 _STRING_RE = re.compile(r"'(?:[^']|'')*'")
 _NAME_RE = re.compile(r"\{[^{}]*\}")
+# Text of a {type/attribute} reference: names, alias, localization [en], outer join :o, exact type !.
+_NAME_BODY_RE = re.compile(r"^[\w\s.:!\[\]]*$")
+# Allow-list: a word followed by "(" must be one of these functions or SQL keywords.
+SAFE_FUNCTIONS = {
+    "count", "min", "max", "sum", "avg", "lower", "upper", "coalesce", "isnull", "nullif", "cast",
+    "substring", "substr", "left", "right", "length", "len", "trim", "ltrim", "rtrim", "concat",
+    "replace", "abs", "round", "floor", "ceiling", "ceil", "year", "month", "day", "hour", "minute",
+    "datediff", "dateadd", "datepart", "getdate", "getutcdate", "now",
+}
+PAREN_KEYWORDS = {"in", "exists", "and", "or", "not", "on", "where", "having", "select", "from",
+                  "when", "then", "else", "case", "any", "all", "as", "by", "distinct", "join",
+                  "between", "like", "is", "union", "with"}
+_CALL_RE = re.compile(r"(\.)?\s*\b([A-Za-z_]\w*)\s*\(")
 
 
-def check_query(query):
+def _strip_names(code):
+    """Check every innermost {…} is a plain type/attribute reference, then blank it out."""
+    def repl(m):
+        if not _NAME_BODY_RE.match(m.group(0)[1:-1]):
+            raise CliError("Refused: %r is not a plain type/attribute reference" % m.group(0))
+        return "{}"
+    return _NAME_RE.sub(repl, code)
+
+
+def _select_items(code):
+    """Items of the outermost SELECT list (up to its FROM), split on top-level commas."""
+    items, cur, depth, i = [], [], 0, len("select")
+    while i < len(code):
+        c = code[i]
+        if c in "({":
+            depth += 1
+        elif c in ")}":
+            depth -= 1
+        elif depth == 0 and c == ",":
+            items.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        elif depth == 0 and re.match(r"from\b", code[i:], re.I) and not (code[i - 1].isalnum() or code[i - 1] == "_"):
+            break
+        cur.append(c)
+        i += 1
+    items.append("".join(cur))
+    return [s.strip() for s in items if s.strip()]
+
+
+def _attr(ref):
+    """{p.email[en]:o} -> email"""
+    return _norm(re.sub(r"\[.*?\]|:o\b|!", "", ref).strip().rsplit(".", 1)[-1])
+
+
+def check_selected(code, show_personal=False):
+    """Secrets are never selected; personal attributes only as a plain column, so they are masked."""
+    person = bool(PERSON_TYPES_RE.search(code))
+    for item in _select_items(code):
+        for ref in re.findall(r"\{([^{}]*)\}", item):
+            a = _attr(ref)
+            if any(p in a for p in SECRET_PARTS):
+                raise CliError("Refused: selecting '%s' (secrets are never read)" % ref.strip())
+            personal = a in PERSONAL_COLUMNS or (person and a in PERSON_NAME_COLUMNS)
+            if personal and not show_personal and not re.match(r"^\{[^{}]*\}$", item):
+                raise CliError("Refused: personal attribute '%s' only as a plain column (it is then "
+                               "hidden), not in an expression or with an alias" % ref.strip())
+
+
+def check_query(query, show_personal=False):
     """Allow a single FlexibleSearch SELECT; refuse anything that could write or hide a statement."""
     q = (query or "").strip()
     if not q:
         raise CliError("Empty query")
     if len(q) > MAX_QUERY:
         raise CliError("Query longer than %d characters" % MAX_QUERY)
+    if "\\" in q:
+        raise CliError("Refused: backslash in query (string escapes differ between databases)")
     code = _STRING_RE.sub(" _str_ ", q)
     if "'" in code:
         raise CliError("Refused: unbalanced quote in query")
@@ -62,9 +127,18 @@ def check_query(query):
         raise CliError("Refused: ';' (one statement only)")
     if "--" in code or "/*" in code or "#" in code:
         raise CliError("Refused: comments are not allowed in queries")
-    m = _FORBIDDEN_RE.search(_NAME_RE.sub("{}", code))
+    plain = _strip_names(code)
+    for ch in '"`[]@$':
+        if ch in plain:
+            raise CliError("Refused: %r outside {…} (quoted identifiers and variables are not allowed)" % ch)
+    m = _FORBIDDEN_RE.search(plain)
     if m:
         raise CliError("Refused: '%s' is not allowed in a read-only query" % m.group(1))
+    for dot, word in _CALL_RE.findall(plain):
+        w = word.lower()
+        if dot or (w not in SAFE_FUNCTIONS and w not in PAREN_KEYWORDS):
+            raise CliError("Refused: function '%s' is not on the read-only allow-list" % word)
+    check_selected(code, show_personal)
     return q
 
 
@@ -250,17 +324,17 @@ return {status:x.status,body:r};
 '''
 
 
-def build_form(query, max_rows, user, locale):
+def build_form(query, max_rows, user, locale, show_personal=False):
     if not 1 <= max_rows <= MAX_ROWS:
         raise CliError("--max-rows must be 1..%d" % MAX_ROWS)
-    return {"flexibleSearchQuery": check_query(query), "sqlQuery": "", "maxCount": str(max_rows),
+    return {"flexibleSearchQuery": check_query(query, show_personal), "sqlQuery": "", "maxCount": str(max_rows),
             "user": user, "locale": locale, "dataSource": "master", "commit": "false"}
 
 
 def build_js(path, form):
     if form.get("commit") != "false" or form.get("sqlQuery"):
         raise CliError("Refused: only uncommitted FlexibleSearch is allowed")
-    check_query(form["flexibleSearchQuery"])
+    check_query(form["flexibleSearchQuery"], show_personal=True)  # build_form checked masking rules
     return _QUERY_JS % {"base": json.dumps(path), "form": json.dumps(urlencode(form))}
 
 
@@ -379,7 +453,7 @@ def read_query(args):
 
 def cmd_query(args):
     args.query_text = read_query(args)
-    form = build_form(args.query_text, args.max_rows, args.as_user, args.locale)
+    form = build_form(args.query_text, args.max_rows, args.as_user, args.locale, args.show_personal_data)
     if args.dry_run:
         print(json.dumps(form, indent=2))
         return
