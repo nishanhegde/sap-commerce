@@ -7,8 +7,8 @@ GitHub Copilot** (Agent Skills).
 
 Next: switch own install to the GitHub marketplace (below), then test in Copilot; 1.0.0 + tag.
 
-## Current state (2026-12-07)
-- Plugin `sap-commerce` v0.5.1, skill `logs` → `sap-commerce:logs`. Repo root = plugin root =
+## Current state (2026-12-08)
+- Plugin `sap-commerce` v0.6.0, skill `sap-commerce-logs` → `sap-commerce:sap-commerce-logs`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
@@ -18,7 +18,7 @@ Next: switch own install to the GitHub marketplace (below), then test in Copilot
 ## Layout
 ```
 .claude-plugin/plugin.json, marketplace.json
-skills/logs/                         SELF-CONTAINED Agent Skill (ships as-is to Copilot)
+skills/sap-commerce-logs/            SELF-CONTAINED Agent Skill (ships as-is to Copilot)
   SKILL.md                           agent-neutral: paths are <skill-dir>/..., no ${CLAUDE_PLUGIN_ROOT}
   scripts/kibana_cli.py              CLI: config | tabs | patterns | search | top | histogram | chrome
   scripts/config.py                  projects × envs config (repo file + user file, merged)
@@ -76,7 +76,7 @@ README.md  CHANGELOG.md  LICENSE (MIT)
 - SKILL.md stays agent-neutral (no Claude-only variables/tools in instructions).
 - Tests: `python3 -m unittest discover -s tests` (3.9 check: `uv run --no-project --python 3.9 python -m unittest discover -s tests`).
 - Live smoke test (needs a logged-in Cloud Logging tab and Chrome *View → Developer → Allow
-  JavaScript from Apple Events*): `python3 skills/logs/scripts/kibana_cli.py tabs`, then
+  JavaScript from Apple Events*): `python3 skills/sap-commerce-logs/scripts/kibana_cli.py tabs`, then
   `--env <env> top --since 15m --level ERROR --by aspect`.
 - Installed plugin copies are **snapshots**: bump `version` in `plugin.json` and
   `marketplace.json` (+ CHANGELOG), push, then `claude plugin marketplace update sap-commerce` +

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — 2026-12-08 (pre-release)
+- **Renamed the skill `logs` → `sap-commerce-logs`** (folder `skills/sap-commerce-logs`), so it
+  has a distinct name in Copilot and other agents. In Claude Code it is now
+  `sap-commerce:sap-commerce-logs`. `install.sh` removes an old `logs` install it made; re-run it
+  after pulling (a copied `logs` folder installed by hand must be deleted by hand).
+- Repo is public.
+
 ## 0.5.1 — 2026-12-07 (private, pre-release)
 - Security (CDP): the browser started by `chrome` uses a **random** DevTools port. The CLI reads
   it from `<profile>/DevToolsActivePort` and trusts the endpoint only when `/json/version`

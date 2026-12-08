@@ -1,5 +1,5 @@
 ---
-name: logs
+name: sap-commerce-logs
 description: Query SAP Commerce Cloud (CCv2) logs — Kibana / SAP Cloud Logging / OpenSearch Dashboards — for any project and environment (prod, stage, dev, uat, …) through the user's logged-in Chrome tab, read-only. Use when the user asks to "check the logs", "check prod/stage logs", "search Kibana", "find errors in prod", "what's failing on the storefront / backoffice / api / backgroundProcessing", "show stack traces for X", "top errors in the last hour", "is <logger/class> logging errors", "did the cronjob run", "error spike", "access log 500s", "does this happen on stage too", "which build is deployed", or mentions Kibana, OpenSearch, Cloud Logging or log search for SAP Commerce / Hybris.
 allowed-tools: Bash(python3:*) Read
 user-invocable: true

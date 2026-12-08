@@ -16,7 +16,8 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SKILLS=(logs)
+SKILLS=(sap-commerce-logs)
+LEGACY_SKILLS=(logs)   # pre-0.6 folder name; removed when it is ours
 TARGET="" DEST="" COPY=0 FORCE=0 REMOVE=0
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -47,6 +48,13 @@ else
 fi
 
 for dir in "${dirs[@]}"; do
+  for old in "${LEGACY_SKILLS[@]}"; do
+    dst="$dir/$old"
+    if { [ -L "$dst" ] && [ "$(readlink "$dst")" = "$REPO/skills/$old" ]; } ||
+       [ -f "$dst/.installed-from-sap-commerce" ]; then
+      rm -rf "$dst"; echo "removed  $dst (old name)"
+    fi
+  done
   for skill in "${SKILLS[@]}"; do
     src="$REPO/skills/$skill"
     dst="$dir/$skill"

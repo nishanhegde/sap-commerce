@@ -79,7 +79,7 @@ claude plugin marketplace add nishanhegde/sap-commerce
 claude plugin install sap-commerce@sap-commerce
 ```
 
-Restart Claude Code. The skill is `sap-commerce:logs`; it also triggers on phrases such as
+Restart Claude Code. The skill is `sap-commerce:sap-commerce-logs`; it also triggers on phrases such as
 "check the prod logs".
 
 To update: `claude plugin marketplace update sap-commerce`, then
@@ -100,7 +100,7 @@ the install script:
 ```bash
 git clone https://github.com/nishanhegde/sap-commerce.git ~/src/sap-commerce
 cd ~/src/sap-commerce
-./install.sh --target copilot                      # personal: ~/.copilot/skills/logs, every project
+./install.sh --target copilot                      # personal: ~/.copilot/skills/sap-commerce-logs, every project
 ./install.sh --dest /path/to/repo/.github/skills   # or: one repository only (--copy to commit it)
 ```
 
@@ -141,7 +141,7 @@ On Linux and Windows there is no such prompt; instead start the debug browser on
 ### Other Agent Skills agents
 
 `./install.sh --dest <that agent's skills dir>` works for any agent that reads Agent Skills and
-can run terminal commands. `./install.sh --target claude` installs into `~/.claude/skills/logs`
+can run terminal commands. `./install.sh --target claude` installs into `~/.claude/skills/sap-commerce-logs`
 for Claude Code without the plugin; don't combine that with the plugin, or Claude Code lists the
 skill twice.
 
@@ -155,8 +155,8 @@ your everyday profile, so the skill uses a **separate Chrome window with its own
 1. Start it (the agent can do this for you):
 
    ```bash
-   python3 skills/logs/scripts/kibana_cli.py chrome            # Windows: py -3 ... or python ...
-   python3 skills/logs/scripts/kibana_cli.py chrome --env prod # only that env's dashboard
+   python3 skills/sap-commerce-logs/scripts/kibana_cli.py chrome            # Windows: py -3 ... or python ...
+   python3 skills/sap-commerce-logs/scripts/kibana_cli.py chrome --env prod # only that env's dashboard
    ```
 
    It opens the `logs` URLs of your configured project. Without configuration it opens an
@@ -177,7 +177,7 @@ Chrome is looked up as `google-chrome`, `google-chrome-stable`, `chromium`,
 `chromium-browser`, `microsoft-edge` on Linux, and under Program Files / AppData
 (`Google\Chrome`, `Chromium`, `Microsoft\Edge`) on Windows.
 
-`install.sh` is a bash script; on Windows copy `skills/logs` into your agent's skills folder
+`install.sh` is a bash script; on Windows copy `skills/sap-commerce-logs` into your agent's skills folder
 instead (e.g. `%USERPROFILE%\.copilot\skills\logs`), or run it from Git Bash / WSL with `--copy`.
 
 Status: tested against a real Chrome (macOS, CDP transport) and offline in CI on Linux and
@@ -197,7 +197,7 @@ files are read and merged; the user file wins:
 | `<repo>/.claude/sap-commerce.json` | shared with the team; found by walking up from the working dir |
 | `~/.config/sap-commerce/config.json` (or `$SAP_COMMERCE_CONFIG`) | personal; any number of projects |
 
-Repo file (one project). See [`skills/logs/examples/sap-commerce.json`](skills/logs/examples/sap-commerce.json):
+Repo file (one project). See [`skills/sap-commerce-logs/examples/sap-commerce.json`](skills/sap-commerce-logs/examples/sap-commerce.json):
 
 ```json
 {
@@ -243,7 +243,7 @@ User file (several projects):
 The agent runs this for you; you can also run it yourself from the repo root.
 
 ```bash
-S=skills/logs/scripts/kibana_cli.py
+S=skills/sap-commerce-logs/scripts/kibana_cli.py
 python3 $S config                                   # sources, projects, envs, notes
 python3 $S tabs                                     # open tabs with PROJECT/ENV labels
 python3 $S --env prod patterns                      # index patterns of that instance
@@ -317,7 +317,7 @@ Repeat or comma-separate a flag for OR; different flags combine with AND.
 python3 -m unittest discover -s tests       # offline, no Chrome needed
 ```
 
-Live smoke test (needs a logged-in Cloud Logging tab): `python3 skills/logs/scripts/kibana_cli.py tabs`,
+Live smoke test (needs a logged-in Cloud Logging tab): `python3 skills/sap-commerce-logs/scripts/kibana_cli.py tabs`,
 then `--env <env> top --since 15m --level ERROR --by aspect`.
 
 ## Limitations

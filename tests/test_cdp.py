@@ -11,7 +11,7 @@ import tempfile
 import threading
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "logs", "scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "sap-commerce-logs", "scripts"))
 
 import chrome_session  # noqa: E402
 from chrome_session import cdp, launch  # noqa: E402
