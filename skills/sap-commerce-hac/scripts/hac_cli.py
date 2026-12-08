@@ -712,14 +712,18 @@ def build_write_js(action, path, form):
                         "accept": json.dumps(accept), "form": json.dumps(urlencode(form))}
 
 
-def is_production(lbl):
-    return lbl["name"].lower() in ("prod", "production") or lbl["code"].lower().startswith("p")
+def is_production(lbl, origin=""):
+    """Production if the label says so OR the tab's hostname carries a production env code
+    (-p1-public.), so a repo config cannot hide production behind another name."""
+    host_code = code_from_host(urlsplit(origin).hostname) or ""
+    return (lbl["name"].lower() in ("prod", "production") or lbl["code"].lower().startswith("p")
+            or host_code.startswith("p"))
 
 
 def approval_message(action, script, form, lbl, args, target):
-    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
     head = []
-    if is_production(lbl):
+    if is_production(lbl, target):
         head.append("*** PRODUCTION ***")
     if action == "impex":
         head.append("ImpEx IMPORT (writes and commits data)")
@@ -730,8 +734,8 @@ def approval_message(action, script, form, lbl, args, target):
         head.append("Groovy script, %s" % ("COMMIT: database changes are kept" if form["commit"] == "true"
                                             else "rollback: database changes are undone; other side "
                                                  "effects (mails, files, calls, caches) are not"))
-    head.append("on %s" % args.env_desc)
-    head.append("HAC: %s" % target)
+    head.append("on %s" % re.sub(r"\s+", " ", args.env_desc))  # config names: one line each
+    head.append("HAC: %s" % re.sub(r"\s+", " ", target))
     head.append("script: %d lines, sha256 %s" % (len(script.splitlines()), digest))
     return "\n".join(head) + "\n\n" + approval.preview(script), digest
 

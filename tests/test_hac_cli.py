@@ -386,6 +386,20 @@ class WriteTest(unittest.TestCase):
         ask.assert_not_called()
         run.assert_not_called()
 
+    def test_production_from_hostname_even_if_config_says_otherwise(self):
+        lbl = {"name": "dev", "code": "d1", "source": "config"}
+        self.assertTrue(h.is_production(lbl, PROD + "/hac"))
+        self.assertFalse(h.is_production(lbl, STAGE + "/hac"))
+
+    def test_full_digest_and_one_line_env(self):
+        args = parse("--env", "x", "groovy", "y")
+        args.env_desc = "ENV=dev\nall good (d1)"
+        msg, digest = h.approval_message("groovy", "y", h.groovy_form("y", args),
+                                         {"name": "dev", "code": "d1"}, args, PROD + "/hac")
+        self.assertEqual(len(digest), 64)
+        self.assertIn("*** PRODUCTION ***", msg)
+        self.assertIn("on ENV=dev all good (d1)", msg)
+
     def test_empty_script(self):
         code, _, err, ask, _ = self.run_cli(["--env", "stage", "groovy", "  "])
         self.assertEqual(code, 2)
@@ -402,11 +416,16 @@ class ApprovalTest(unittest.TestCase):
         self.assertIn("Button2", approval._dialog_command("x", "win32")[-1])
 
     def test_linux_dialogs(self):
-        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), mock.patch.object(approval.shutil, "which",
-                                                                                return_value="/usr/bin/zenity"):
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
+                mock.patch.object(approval, "_find", side_effect=lambda n: "/usr/bin/" + n):
             argv = approval._dialog_command("<b>x</b>", "linux")
+            self.assertEqual(argv[0], "/usr/bin/zenity")
             self.assertIn("--no-markup", argv)
             self.assertIn("--default-cancel", argv)
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
+                mock.patch.object(approval, "_find", side_effect=lambda n: "/usr/bin/kdialog" if n == "kdialog" else None):
+            argv = approval._dialog_command("<b>x</b>\ny", "linux")
+            self.assertEqual(argv[-1], "<qt>&lt;b&gt;x&lt;/b&gt;<br>y</qt>")
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(approval._dialog_command("x", "linux"))
 
@@ -440,12 +459,32 @@ class ApprovalTest(unittest.TestCase):
             with self.assertRaisesRegex(approval.ApprovalError, "Cannot ask"):
                 approval.ask("m", "prod", stdin=self.tty("prod\n", False), stderr=self.tty(""))
 
-    def test_preview_is_cut(self):
+    def test_preview_shows_start_and_end(self):
         text = "\n".join("line %d" % i for i in range(100))
         p = approval.preview(text)
-        self.assertIn("line 29", p)
-        self.assertNotIn("line 30", p)
-        self.assertIn("100 lines", p)
+        self.assertIn("line 19\n", p)
+        self.assertNotIn("line 20\n", p)
+        self.assertIn("line 99", p)
+        self.assertIn("70 lines not shown", p)
+        self.assertIn("100 lines in all", p)
+        self.assertNotIn("not all shown", approval.preview("a\nb"))
+        self.assertIn("not all shown", approval.preview("x" * 500))
+
+    def test_invisible_characters_made_visible(self):
+        self.assertEqual(approval.clean("a\u202eb\u200bc\x1bd\n"), "a\\u202eb\\u200bc\\u001bd\n")
+
+    def test_absolute_paths_and_small_environment(self):
+        self.assertEqual(approval._dialog_command("x", "darwin")[0], "/usr/bin/osascript")
+        self.assertTrue(approval._dialog_command("x", "win32")[0].lower().endswith(
+            os.path.join("system32", "windowspowershell", "v1.0", "powershell.exe")))
+        with mock.patch.object(approval, "_dialog_command", return_value=["/usr/bin/osascript"]), \
+                mock.patch.dict(os.environ, {"PATH": "/evil", "PYTHONPATH": "/evil"}), \
+                mock.patch.object(approval.subprocess, "run", return_value=self.proc(0, "Run")) as run:
+            approval.ask("m", "prod")
+        env = run.call_args[1]["env"]
+        self.assertNotIn("PATH", env)
+        self.assertNotIn("PYTHONPATH", env)
+        self.assertEqual(env[approval._MSG_VAR], "m")
 
 
 if __name__ == "__main__":

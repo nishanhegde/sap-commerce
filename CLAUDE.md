@@ -10,7 +10,7 @@ with the user's read-only API token (no browser). Must work in **Claude Code and
 Next: live-test HAC via CDP and on a `*.commerce.ondemand.com` host (zero-config); 1.0.0 + tag.
 
 ## Current state (2026-12-08)
-- Plugin `sap-commerce` v0.9.0, skills `sap-commerce-logs`, `sap-commerce-hac`, `sap-commerce-dynatrace` → `sap-commerce:<skill>`. Repo root = plugin root =
+- Plugin `sap-commerce` v0.9.1, skills `sap-commerce-logs`, `sap-commerce-hac`, `sap-commerce-dynatrace` → `sap-commerce:<skill>`. Repo root = plugin root =
   marketplace `sap-commerce` (`source: "./"`). Install: `sap-commerce@sap-commerce`.
 - 60 unit tests green on Python 3.9 and 3.14. Live-tested (0.5.0) against prod via AppleScript;
   CDP tested against a real Chrome on macOS only (no live Linux/Windows run yet).
